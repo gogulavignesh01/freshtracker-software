@@ -1,4 +1,3 @@
-
 export const initialShipmentData = {
   shipmentId: "OKRA-2026-001",
 
@@ -12,6 +11,9 @@ export const initialShipmentData = {
 
   temperature: 27.4,
   humidity: 78,
+
+  mq135: 822,
+  mq3: 650,
 
   gasResponse: 35,
   shockCount: 0,

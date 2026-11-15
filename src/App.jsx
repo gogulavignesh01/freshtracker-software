@@ -1,5 +1,15 @@
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+
+import {
+  uploadShipmentData,
+  subscribeToAllShipmentReadings,
+} from "./firebaseService";
+
+import FirebaseLogin from "./FirebaseLogin";
+
+import { onAuthStateChanged } from "firebase/auth";
+import { auth } from "./firebase";
 
 import { produceProfiles } from "./data/produceprofiles";
 import { initialShipmentData } from "./data/shipmentData";
@@ -14,27 +24,60 @@ import FreshnessGauge from "./components/FreshnessGauge";
 import RiskBreakdown from "./components/RiskBreakdown";
 import RiskValidationReport from "./components/RiskValidationReport";
 
-export default function App() {
-  const [shipment, setShipment] = useState(
-    initialShipmentData
-  );
+import { testFirebaseConnection } from "./firebaseTest";
 
-  const [selectedProduce, setSelectedProduce] =
-    useState("okra");
+export default function App() {
+  const [uploadingShipment, setUploadingShipment] = useState(false);
+  const [shipmentUploadStatus, setShipmentUploadStatus] = useState("");
+
+  const [shipment, setShipment] = useState(initialShipmentData);
+  const [selectedProduce, setSelectedProduce] = useState("okra");
+
+  // Firebase connection states
+  const [firebaseStatus, setFirebaseStatus] = useState("Not tested");
+  const [testingFirebase, setTestingFirebase] = useState(false);
+
+  // Firebase authentication and history states
+  const [firebaseUser, setFirebaseUser] = useState(null);
+  const [firebaseReadings, setFirebaseReadings] = useState([]);
+  const [readingLoading, setReadingLoading] = useState(true);
 
   // Distance intelligence states
-  const [distanceTravelledKm, setDistanceTravelledKm] =
-    useState(0);
+  const [distanceTravelledKm, setDistanceTravelledKm] = useState(0);
+  const [totalRouteKm, setTotalRouteKm] = useState("");
+  const [riskHistory, setRiskHistory] = useState([]);
+  const [confirmedSpoiled, setConfirmedSpoiled] = useState(false);
 
-  const [totalRouteKm, setTotalRouteKm] =
-    useState("");
+  // Firebase authentication listener
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (user) => {
+      setFirebaseUser(user);
+    });
 
-  const [riskHistory, setRiskHistory] =
-    useState([]);
+    return () => unsubscribe();
+  }, []);
 
-  const [confirmedSpoiled, setConfirmedSpoiled] =
-    useState(false);
+  // Retrieve ALL shipment readings from Firebase
+  useEffect(() => {
+    if (!firebaseUser) {
+      setFirebaseReadings([]);
+      setReadingLoading(false);
+      return;
+    }
 
+    setReadingLoading(true);
+
+    const unsubscribe = subscribeToAllShipmentReadings(
+      (readings) => {
+        setFirebaseReadings(readings);
+        setReadingLoading(false);
+      }
+    );
+
+    return () => unsubscribe();
+  }, [firebaseUser]);
+
+  // Change selected produce
   const updateProduce = (value) => {
     setSelectedProduce(value);
 
@@ -44,29 +87,28 @@ export default function App() {
       shipmentId: value.toUpperCase() + "-2026-001",
     }));
 
-    // Start a new observation history for the new produce.
     setRiskHistory([]);
     setDistanceTravelledKm(0);
     setConfirmedSpoiled(false);
   };
 
+  // Risk calculation
   const risk = calculateProduceRisk({
     ...shipment,
     produce: selectedProduce,
   });
 
-  const distanceIntelligence =
-    calculateDistanceIntelligence({
-      riskScore: risk.riskScore,
-      distanceTravelledKm,
-      totalRouteKm:
-        totalRouteKm === ""
-          ? null
-          : Number(totalRouteKm),
-      riskHistory,
-      confirmedSpoiled,
-    });
+  // Distance intelligence calculation
+  const distanceIntelligence = calculateDistanceIntelligence({
+    riskScore: risk.riskScore,
+    distanceTravelledKm,
+    totalRouteKm:
+      totalRouteKm === "" ? null : Number(totalRouteKm),
+    riskHistory,
+    confirmedSpoiled,
+  });
 
+  // Update simulated sensor values
   const updateSensor = (field, value) => {
     setShipment((previous) => ({
       ...previous,
@@ -74,13 +116,118 @@ export default function App() {
     }));
   };
 
-  // Record a risk observation at the current distance.
+  // Firebase connection test
+  const handleFirebaseTest = async () => {
+    try {
+      setTestingFirebase(true);
+      setFirebaseStatus("Connecting...");
+
+      await testFirebaseConnection();
+
+      setFirebaseStatus("Connected successfully!");
+    } catch (error) {
+      console.error("Firebase test error:", error);
+      setFirebaseStatus("Connection failed. Check console.");
+    } finally {
+      setTestingFirebase(false);
+    }
+  };
+
+  // Upload current shipment data to Firebase
+  const handleShipmentUpload = async () => {
+    try {
+      setUploadingShipment(true);
+      setShipmentUploadStatus("");
+
+      const shipmentData = {
+        produce: selectedProduce,
+        shipmentStatus: "In Transit",
+
+        shipmentDetails: {
+          shipmentId: shipment.shipmentId,
+          maturity: shipment.maturity,
+          initialQuality: shipment.initialQuality,
+          packaging: shipment.packaging,
+          origin: shipment.origin,
+          destination: shipment.destination,
+        },
+
+        sensors: {
+          temperature: {
+            value: shipment.temperature,
+            unit: "°C",
+            source: "Dashboard Simulation",
+          },
+
+          humidity: {
+            value: shipment.humidity,
+            unit: "%",
+            source: "Dashboard Simulation",
+          },
+
+          mq135: {
+            value: shipment.mq135 ?? 0,
+            unit: "Raw ADC",
+            source: "Dashboard Simulation",
+          },
+
+          mq3: {
+            value: shipment.mq3 ?? 0,
+            unit: "Raw ADC",
+            source: "Dashboard Simulation",
+          },
+
+          shock: {
+            events: shipment.shockCount,
+            source: "Dashboard Simulation",
+          },
+
+          weight: {
+            value: shipment.weightKg,
+            unit: "kg",
+            source: "Dashboard Simulation",
+          },
+
+          gps: {
+            latitude: shipment.latitude,
+            longitude: shipment.longitude,
+          },
+        },
+
+        intelligence: {
+          riskScore: risk.riskScore,
+          freshnessIndex: risk.freshnessIndex,
+          riskStatus: risk.status,
+          distanceTravelledKm,
+          confirmedSpoiled,
+        },
+      };
+
+      const readingId = await uploadShipmentData(
+        shipment.shipmentId,
+        shipmentData
+      );
+
+      setShipmentUploadStatus(
+        `Upload successful! Reading ID: ${readingId}`
+      );
+    } catch (error) {
+      console.error("Shipment upload error:", error);
+
+      setShipmentUploadStatus(
+        "Upload failed: " + error.message
+      );
+    } finally {
+      setUploadingShipment(false);
+    }
+  };
+
+  // Record risk observation
   const recordReading = () => {
     setRiskHistory((previous) => {
       const updated = [
         ...previous.filter(
-          (item) =>
-            item.distanceKm !== distanceTravelledKm
+          (item) => item.distanceKm !== distanceTravelledKm
         ),
         {
           distanceKm: distanceTravelledKm,
@@ -95,6 +242,7 @@ export default function App() {
     });
   };
 
+  // Shipment alerts
   const alerts = [
     shipment.temperature >
       produceProfiles[selectedProduce].temperature.max
@@ -139,6 +287,56 @@ export default function App() {
 
       <main className="dashboard">
 
+        <FirebaseLogin />
+
+        {/* FIREBASE CONNECTION TEST */}
+
+        <section className="control-panel">
+          <h3>Firebase Cloud Connection</h3>
+
+          <p>
+            Test communication between FreshTracker
+            Software and Firebase Realtime Database.
+          </p>
+
+          <button
+            type="button"
+            onClick={handleFirebaseTest}
+            disabled={testingFirebase}
+          >
+            {testingFirebase
+              ? "Testing Connection..."
+              : "Test Firebase Connection"}
+          </button>
+
+          <p>Status: {firebaseStatus}</p>
+        </section>
+
+        {/* FIREBASE SHIPMENT UPLOAD */}
+
+        <section className="control-panel">
+          <h3>Shipment Data Upload</h3>
+
+          <p>
+            Upload simulated shipment sensor readings
+            to Firebase Realtime Database.
+          </p>
+
+          <button
+            type="button"
+            onClick={handleShipmentUpload}
+            disabled={uploadingShipment || !firebaseUser}
+          >
+            {uploadingShipment
+              ? "Uploading Shipment..."
+              : "Upload Test Shipment to Firebase"}
+          </button>
+
+          {shipmentUploadStatus && (
+            <p>{shipmentUploadStatus}</p>
+          )}
+        </section>
+
         {/* WELCOME SECTION */}
 
         <section className="welcome">
@@ -147,9 +345,7 @@ export default function App() {
               FRESHNESS MONITORING SYSTEM
             </p>
 
-            <h2>
-              Shipment Intelligence Dashboard
-            </h2>
+            <h2>Shipment Intelligence Dashboard</h2>
 
             <p>
               Monitor produce conditions and identify
@@ -172,9 +368,7 @@ export default function App() {
 
             <select
               value={selectedProduce}
-              onChange={(e) =>
-                updateProduce(e.target.value)
-              }
+              onChange={(e) => updateProduce(e.target.value)}
             >
               {Object.entries(produceProfiles).map(
                 ([key, profile]) => (
@@ -263,11 +457,19 @@ export default function App() {
           />
 
           <SensorCard
-            title="Gas Response"
-            value={shipment.gasResponse}
-            unit="/100"
+            title="MQ-135"
+            value={shipment.mq135 ?? 0}
+            unit="Raw ADC"
             icon="🧪"
-            description="Normalized prototype reading"
+            description="Air quality gas response"
+          />
+
+          <SensorCard
+            title="MQ-3"
+            value={shipment.mq3 ?? 0}
+            unit="Raw ADC"
+            icon="🔬"
+            description="Alcohol gas response"
           />
 
           <SensorCard
@@ -352,7 +554,7 @@ export default function App() {
 
         </section>
 
-        {/* SPOILAGE AND DISTANCE INTELLIGENCE */}
+        {/* DISTANCE INTELLIGENCE */}
 
         <section className="distance-panel">
 
@@ -363,9 +565,7 @@ export default function App() {
                 GPS + SENSOR INTELLIGENCE
               </p>
 
-              <h3>
-                Spoilage & Distance Intelligence
-              </h3>
+              <h3>Spoilage & Distance Intelligence</h3>
 
               <p>
                 Experimental estimate based on recorded
@@ -387,9 +587,7 @@ export default function App() {
 
             <div className="distance-card">
               <small>DISTANCE TRAVELLED</small>
-              <strong>
-                {distanceTravelledKm.toFixed(1)} km
-              </strong>
+              <strong>{distanceTravelledKm.toFixed(1)} km</strong>
             </div>
 
             <div className="distance-card">
@@ -402,10 +600,7 @@ export default function App() {
             </div>
 
             <div className="distance-card">
-              <small>
-                DISTANCE TO EARLY DETERIORATION
-              </small>
-
+              <small>DISTANCE TO EARLY DETERIORATION</small>
               <strong>
                 {distanceIntelligence.distanceToEarlyDeteriorationKm === null
                   ? "Insufficient data"
@@ -415,7 +610,6 @@ export default function App() {
 
             <div className="distance-card">
               <small>DISTANCE TO HIGH RISK</small>
-
               <strong>
                 {distanceIntelligence.distanceToHighRiskKm === null
                   ? "Insufficient data"
@@ -424,10 +618,7 @@ export default function App() {
             </div>
 
             <div className="distance-card">
-              <small>
-                ESTIMATED EARLY-DETERIORATION LOCATION
-              </small>
-
+              <small>ESTIMATED EARLY-DETERIORATION LOCATION</small>
               <strong>
                 {distanceIntelligence.estimatedThresholdKm === null
                   ? "Not available"
@@ -437,10 +628,7 @@ export default function App() {
 
             <div className="distance-card">
               <small>FORECAST DATA QUALITY</small>
-
-              <strong>
-                {distanceIntelligence.confidence}
-              </strong>
+              <strong>{distanceIntelligence.confidence}</strong>
             </div>
 
           </div>
@@ -457,9 +645,7 @@ export default function App() {
                 min="1"
                 placeholder="Enter total route distance"
                 value={totalRouteKm}
-                onChange={(e) =>
-                  setTotalRouteKm(e.target.value)
-                }
+                onChange={(e) => setTotalRouteKm(e.target.value)}
               />
             </label>
 
@@ -474,23 +660,16 @@ export default function App() {
                 step="1"
                 value={distanceTravelledKm}
                 onChange={(e) =>
-                  setDistanceTravelledKm(
-                    Number(e.target.value)
-                  )
+                  setDistanceTravelledKm(Number(e.target.value))
                 }
               />
             </label>
 
-            <button
-              type="button"
-              onClick={recordReading}
-            >
+            <button type="button" onClick={recordReading}>
               Record Current Shipment Reading
             </button>
 
-            <p>
-              Recorded observations: {riskHistory.length}
-            </p>
+            <p>Recorded observations: {riskHistory.length}</p>
 
           </div>
 
@@ -586,15 +765,29 @@ export default function App() {
             </label>
 
             <label>
-              Gas Response: {shipment.gasResponse}
+              MQ-135 Raw ADC: {shipment.mq135 ?? 0}
 
               <input
                 type="range"
                 min="0"
-                max="100"
-                value={shipment.gasResponse}
+                max="4095"
+                value={shipment.mq135 ?? 0}
                 onChange={(e) =>
-                  updateSensor("gasResponse", e.target.value)
+                  updateSensor("mq135", e.target.value)
+                }
+              />
+            </label>
+
+            <label>
+              MQ-3 Raw ADC: {shipment.mq3 ?? 0}
+
+              <input
+                type="range"
+                min="0"
+                max="4095"
+                value={shipment.mq3 ?? 0}
+                onChange={(e) =>
+                  updateSensor("mq3", e.target.value)
                 }
               />
             </label>
@@ -648,6 +841,162 @@ export default function App() {
             <p className="no-alert">
               ✓ No threshold alerts detected.
             </p>
+          )}
+
+        </section>
+
+        {/* ALL FIREBASE SHIPMENT HISTORY */}
+
+        <section className="control-panel">
+
+          <h3>All Vegetable Shipment History</h3>
+
+          <p>
+            Real-time shipment readings retrieved from
+            Firebase Realtime Database.
+          </p>
+
+          <div className="distance-grid">
+
+            <div className="distance-card">
+              <small>CURRENT SHIPMENT</small>
+              <strong>{shipment.shipmentId}</strong>
+            </div>
+
+            <div className="distance-card">
+              <small>TOTAL STORED READINGS</small>
+              <strong>{firebaseReadings.length}</strong>
+            </div>
+
+            <div className="distance-card">
+              <small>DATABASE STATUS</small>
+              <strong>
+                {!firebaseUser
+                  ? "Login required"
+                  : readingLoading
+                  ? "Loading..."
+                  : "Listening for updates"}
+              </strong>
+            </div>
+
+          </div>
+
+          {!firebaseUser ? (
+            <p>Please log in to view shipment readings.</p>
+          ) : readingLoading ? (
+            <p>Retrieving shipment history...</p>
+          ) : firebaseReadings.length === 0 ? (
+            <p>
+              No shipment readings found.
+              Upload a shipment to create the first record.
+            </p>
+          ) : (
+            <div className="firebase-history">
+
+              <h4>All Stored Readings</h4>
+
+              {firebaseReadings.map((reading, index) => (
+                <div
+                  key={`${reading.shipmentId}-${reading.id}`}
+                  className="sensor-card"
+                  style={{ marginBottom: "15px" }}
+                >
+
+                  <h4>
+                    {index === 0
+                      ? "Latest Reading"
+                      : `Reading ${index + 1}`}
+                  </h4>
+
+                  <p>
+                    <strong>Shipment ID:</strong>{" "}
+                    {reading.shipmentId || "N/A"}
+                  </p>
+
+                  <p>
+                    <strong>Reading ID:</strong>{" "}
+                    {reading.id}
+                  </p>
+
+                  <p>
+                    <strong>Time:</strong>{" "}
+                    {reading.timestamp
+                      ? new Date(reading.timestamp).toLocaleString()
+                      : "Unavailable"}
+                  </p>
+
+                  <p>
+                    <strong>Produce:</strong>{" "}
+                    {reading.produce || "N/A"}
+                  </p>
+
+                  <p>
+                    <strong>Shipment Status:</strong>{" "}
+                    {reading.shipmentStatus || "N/A"}
+                  </p>
+
+                  <p>
+                    <strong>Temperature:</strong>{" "}
+                    {reading.sensors?.temperature?.value ?? "N/A"} °C
+                  </p>
+
+                  <p>
+                    <strong>Humidity:</strong>{" "}
+                    {reading.sensors?.humidity?.value ?? "N/A"} %
+                  </p>
+
+                  <p>
+                    <strong>MQ-135 (Air Quality):</strong>{" "}
+                    {reading.sensors?.mq135?.value ?? "N/A"} Raw ADC
+                  </p>
+
+                  <p>
+                    <strong>MQ-3 (Alcohol Gas):</strong>{" "}
+                    {reading.sensors?.mq3?.value ?? "N/A"} Raw ADC
+                  </p>
+
+                  <p>
+                    <strong>Shock Events:</strong>{" "}
+                    {reading.sensors?.shock?.events ?? "N/A"}
+                  </p>
+
+                  <p>
+                    <strong>Weight:</strong>{" "}
+                    {reading.sensors?.weight?.value ?? "N/A"} kg
+                  </p>
+
+                  <p>
+                    <strong>GPS:</strong>{" "}
+                    {reading.sensors?.gps?.latitude ?? "N/A"},{" "}
+                    {reading.sensors?.gps?.longitude ?? "N/A"}
+                  </p>
+
+                  <p>
+                    <strong>Risk Score:</strong>{" "}
+                    {reading.intelligence?.riskScore ?? "N/A"}/100
+                  </p>
+
+                  <p>
+                    <strong>Freshness Index:</strong>{" "}
+                    {reading.intelligence?.freshnessIndex ?? "N/A"}/100
+                  </p>
+
+                  <p>
+                    <strong>Distance Travelled:</strong>{" "}
+                    {reading.intelligence?.distanceTravelledKm ?? "N/A"} km
+                  </p>
+
+                  <p>
+                    <strong>Physical Spoilage Confirmed:</strong>{" "}
+                    {reading.intelligence?.confirmedSpoiled
+                      ? "Yes"
+                      : "No"}
+                  </p>
+
+                </div>
+              ))}
+
+            </div>
           )}
 
         </section>
