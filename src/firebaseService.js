@@ -1,3 +1,4 @@
+
 import {
   ref,
   push,
@@ -7,53 +8,292 @@ import {
 
 import { database } from "./firebase";
 
-export async function uploadShipmentData(shipmentId, shipmentData) {
-  try {
-    const shipmentRef = ref(
-      database,
-      `shipments/${shipmentId}/sensorReadings`
-    );
+// ==========================================
+// VALIDATION
+// ==========================================
 
-    const newReadingRef = push(shipmentRef);
-
-    await set(newReadingRef, {
-      ...shipmentData,
-      timestamp: Date.now(),
-    });
-
-    console.log("Shipment data uploaded successfully!");
-
-    return newReadingRef.key;
-  } catch (error) {
-    console.error("Shipment upload failed:", error);
-    throw error;
+function validateShipmentId(shipmentId) {
+  if (
+    typeof shipmentId !== "string" ||
+    !shipmentId.trim() ||
+    shipmentId.includes("/")
+  ) {
+    throw new Error("A valid shipment ID is required.");
   }
 }
-// Retrieve shipment readings from Firebase in real time
+
+// ==========================================
+// ADAPTIVE MONITORING COMMAND
+// ==========================================
+
+export async function writeMonitoringCommand(
+  shipmentId,
+  monitoringIntervalMs,
+  mode
+) {
+  validateShipmentId(shipmentId);
+
+  if (
+    !Number.isFinite(Number(monitoringIntervalMs)) ||
+    Number(monitoringIntervalMs) <= 0
+  ) {
+    throw new Error("Invalid monitoring interval.");
+  }
+
+  const commandRef = ref(
+    database,
+    `deviceControl/${shipmentId}/monitoring`
+  );
+
+  await set(commandRef, {
+    monitoringIntervalMs: Number(monitoringIntervalMs),
+    mode: String(mode),
+    updatedAt: Date.now(),
+  });
+
+  return true;
+}
+
+// ==========================================
+// UPLOAD SHIPMENT DATA
+// ==========================================
+
+export async function uploadShipmentData(
+  shipmentId,
+  shipmentData
+) {
+  validateShipmentId(shipmentId);
+
+  if (!shipmentData || typeof shipmentData !== "object") {
+    throw new Error("Invalid shipment data.");
+  }
+
+  const shipmentRef = ref(
+    database,
+    `shipments/${shipmentId}/sensorReadings`
+  );
+
+  const newReadingRef = push(shipmentRef);
+
+  await set(newReadingRef, {
+    ...shipmentData,
+    shipmentId,
+    timestamp: Date.now(),
+  });
+
+  console.log("Shipment uploaded:", newReadingRef.key);
+
+  return newReadingRef.key;
+}
+
+// ==========================================
+// LOG SHIPMENT EVENTS
+// ==========================================
+
+export async function logShipmentEvent(
+  shipmentId,
+  eventType,
+  title,
+  message,
+  severity = "INFO",
+  metadata = {}
+) {
+  validateShipmentId(shipmentId);
+
+  const eventsRef = ref(
+    database,
+    `shipments/${shipmentId}/eventLogs`
+  );
+
+  const newEventRef = push(eventsRef);
+
+  const event = {
+    shipmentId,
+    eventType: String(eventType),
+    title: String(title),
+    message: String(message),
+    severity: String(severity).toUpperCase(),
+    metadata:
+      metadata && typeof metadata === "object"
+        ? metadata
+        : {},
+    timestamp: Date.now(),
+  };
+
+  await set(newEventRef, event);
+
+  console.log("Shipment event logged:", event);
+
+  return newEventRef.key;
+}
+
+// ==========================================
+// LOG AUTOMATIC ALERT
+// ==========================================
+
+export async function logShipmentAlert(
+  shipmentId,
+  alertMessage,
+  severity = "WARNING",
+  metadata = {}
+) {
+  return logShipmentEvent(
+    shipmentId,
+    "SENSOR_ALERT",
+    "Shipment Alert",
+    alertMessage,
+    severity,
+    metadata
+  );
+}
+
+// ==========================================
+// SUBSCRIBE TO SHIPMENT EVENTS
+// ==========================================
+
+export function subscribeToShipmentEvents(
+  shipmentId,
+  callback,
+  onError = console.error
+) {
+  validateShipmentId(shipmentId);
+
+  const eventsRef = ref(
+    database,
+    `shipments/${shipmentId}/eventLogs`
+  );
+
+  return onValue(
+    eventsRef,
+    (snapshot) => {
+      const data = snapshot.val() || {};
+
+      const events = Object.entries(data)
+        .filter(
+          ([, event]) =>
+            event && typeof event === "object"
+        )
+        .map(([id, event]) => ({
+          ...event,
+          id,
+          shipmentId,
+        }))
+        .sort(
+          (a, b) =>
+            Number(b.timestamp || 0) -
+            Number(a.timestamp || 0)
+        );
+
+      callback(events);
+    },
+    (error) => {
+      console.error("Event subscription failed:", error);
+      onError(error);
+    }
+  );
+}
+
+// ==========================================
+// NORMALIZE FIREBASE READINGS
+// ==========================================
+
+function normalizeReadings(data, shipmentId) {
+  if (!data || typeof data !== "object") {
+    return [];
+  }
+
+  return Object.entries(data)
+    .filter(
+      ([, reading]) =>
+        reading && typeof reading === "object"
+    )
+    .map(([id, reading]) => ({
+      ...reading,
+      id,
+      shipmentId,
+    }))
+    .sort((a, b) => {
+      // Prefer actual timestamp.
+      // Device uptime is only a fallback because it resets
+      // whenever the ESP32 restarts.
+      const timeA = Number(
+        a.timestamp ?? a.deviceUptimeMs ?? 0
+      );
+
+      const timeB = Number(
+        b.timestamp ?? b.deviceUptimeMs ?? 0
+      );
+
+      return timeB - timeA;
+    });
+}
+
+// ==========================================
+// SUBSCRIBE TO ONE SHIPMENT
+// ==========================================
+
 export function subscribeToShipmentReadings(
   shipmentId,
-  callback
+  callback,
+  onError = console.error
 ) {
+  validateShipmentId(shipmentId);
+
   const readingsRef = ref(
     database,
     `shipments/${shipmentId}/sensorReadings`
   );
 
-  const unsubscribe = onValue(
+  return onValue(
     readingsRef,
     (snapshot) => {
-      const data = snapshot.val() || {};
+      callback(
+        normalizeReadings(snapshot.val(), shipmentId)
+      );
+    },
+    (error) => {
+      console.error(
+        "Shipment subscription failed:",
+        error
+      );
 
-      const readings = Object.entries(data)
-        .map(([id, reading]) => ({
-          id,
-          ...reading,
-        }))
-        .sort(
-          (a, b) =>
-            (b.timestamp || 0) -
-            (a.timestamp || 0)
-        );
+      onError(error);
+    }
+  );
+}
+
+// ==========================================
+// SUBSCRIBE TO ALL SHIPMENTS
+// ==========================================
+
+export function subscribeToAllShipmentReadings(
+  callback,
+  onError = console.error
+) {
+  const shipmentsRef = ref(database, "shipments");
+
+  return onValue(
+    shipmentsRef,
+    (snapshot) => {
+      const data = snapshot.val() || {};
+      const readings = [];
+
+      Object.entries(data).forEach(
+        ([shipmentId, shipment]) => {
+          const shipmentReadings = normalizeReadings(
+            shipment?.sensorReadings,
+            shipmentId
+          );
+
+          readings.push(...shipmentReadings);
+        }
+      );
+
+      readings.sort(
+        (a, b) =>
+          Number(b.timestamp ?? b.deviceUptimeMs ?? 0) -
+          Number(a.timestamp ?? a.deviceUptimeMs ?? 0)
+      );
 
       callback(readings);
     },
@@ -62,44 +302,63 @@ export function subscribeToShipmentReadings(
         "Firebase reading retrieval failed:",
         error
       );
+
+      onError(error);
     }
   );
-
-  return unsubscribe;
 }
 
-export function subscribeToAllShipmentReadings(callback) {
+// ==========================================
+// SUBSCRIBE TO ALL SHIPMENT EVENTS
+// ==========================================
+
+export function subscribeToAllShipmentEvents(
+  callback,
+  onError = console.error
+) {
   const shipmentsRef = ref(database, "shipments");
 
-  const unsubscribe = onValue(
+  return onValue(
     shipmentsRef,
     (snapshot) => {
       const data = snapshot.val() || {};
+      const events = [];
 
-      const readings = Object.entries(data).flatMap(
+      Object.entries(data).forEach(
         ([shipmentId, shipment]) => {
-          const sensorReadings = shipment?.sensorReadings || {};
+          const eventData = shipment?.eventLogs || {};
 
-          return Object.entries(sensorReadings).map(
-            ([id, reading]) => ({
-              id,
-              shipmentId,
-              ...reading,
-            })
+          Object.entries(eventData).forEach(
+            ([id, event]) => {
+              if (!event || typeof event !== "object") {
+                return;
+              }
+
+              events.push({
+                ...event,
+                id,
+                shipmentId,
+              });
+            }
           );
         }
       );
 
-      readings.sort(
-        (a, b) => (b.timestamp || 0) - (a.timestamp || 0)
+      events.sort(
+        (a, b) =>
+          Number(b.timestamp || 0) -
+          Number(a.timestamp || 0)
       );
 
-      callback(readings);
+      callback(events);
     },
     (error) => {
-      console.error("Firebase history retrieval failed:", error);
+      console.error(
+        "All shipment events retrieval failed:",
+        error
+      );
+
+      onError(error);
     }
   );
-
-  return unsubscribe;
 }

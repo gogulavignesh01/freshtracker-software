@@ -182,3 +182,90 @@
     border-right-color: var(--border);
   }
 }
+
+.weight-calibration {
+  margin-top: 24px;
+  padding: 24px;
+  background: #ffffff;
+  border: 1px solid #e5e7eb;
+  border-radius: 14px;
+}
+
+.weight-calibration h2 {
+  margin-bottom: 20px;
+  color: #166534;
+}
+
+.weight-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  margin-bottom: 20px;
+}
+
+.weight-item {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px;
+  background: #f0fdf4;
+  border-radius: 10px;
+}
+
+.weight-item span {
+  color: #64748b;
+  font-size: 13px;
+}
+
+.weight-item strong {
+  color: #166534;
+  font-size: 19px;
+  overflow-wrap: anywhere;
+}
+
+.calibration-input {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 18px 0;
+}
+
+.calibration-input input {
+  width: 100%;
+  padding: 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  font-size: 15px;
+}
+
+.weight-calibration button {
+  padding: 11px 18px;
+  margin: 5px 8px 5px 0;
+  border: none;
+  border-radius: 8px;
+  background: #15803d;
+  color: white;
+  cursor: pointer;
+}
+
+.weight-calibration button:disabled {
+  background: #94a3b8;
+  cursor: not-allowed;
+}
+
+.calibration-status {
+  margin-top: 16px;
+  font-weight: 600;
+}
+
+.calibration-note {
+  margin-top: 10px;
+  color: #64748b;
+  font-size: 13px;
+}
+
+@media (max-width: 600px) {
+  .weight-grid {
+    grid-template-columns: 1fr;
+  }
+}

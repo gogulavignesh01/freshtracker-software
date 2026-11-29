@@ -2,8 +2,8 @@
 import { produceProfiles } from "../data/produceprofiles";
 
 // ==========================================
-// FRESHTRACKER - EXPERIMENTAL RISK ENGINE
-// Weighted multi-factor prototype model
+// FRESHTRACKER - DYNAMIC RISK ENGINE
+// Experimental weighted multi-factor model
 // ==========================================
 
 const clamp = (value, min = 0, max = 100) =>
@@ -18,6 +18,46 @@ const isValidNumber = (value) =>
 const toNumber = (value, fallback = 0) =>
   isValidNumber(value) ? Number(value) : fallback;
 
+// ==========================================
+// SENSOR INPUT NORMALIZATION
+// Supports existing dashboard and ESP32 fields
+// ==========================================
+
+function normalizeInput(data) {
+  const hardware =
+    data.hardware || data.latestHardwareReading || {};
+
+  const hardwareTemperature =
+    isValidNumber(hardware.temperature)
+      ? hardware.temperature
+      : null;
+
+  const hardwareHumidity =
+    isValidNumber(hardware.humidity)
+      ? hardware.humidity
+      : null;
+
+  return {
+    ...data,
+
+    // Prefer actual ESP32 readings over simulation values.
+    temperature:
+      hardwareTemperature ?? data.temperature,
+
+    humidity:
+      hardwareHumidity ?? data.humidity,
+
+    // Shock count comes from the MPU6500 firmware.
+    shockCount:
+      hardware.shockCount ?? data.shockCount,
+
+    // Raw MQ ADC values are NOT calibrated gas-risk values.
+    // Keep gasResponse null until we establish calibration.
+
+    // HX711 raw readings are NOT calibrated kilograms.
+    // Keep weightKg unchanged until calibrated.
+  };
+}
 // ==========================================
 // TEMPERATURE / HUMIDITY RISK
 // ==========================================
@@ -49,18 +89,20 @@ function rangeRisk(value, min, max) {
 // MAIN RISK CALCULATION
 // ==========================================
 
-export function calculateProduceRisk(data) {
+export function calculateProduceRisk(inputData) {
+  const data = normalizeInput(inputData);
+
   const profile = produceProfiles[data.produce];
 
   if (!profile) {
-    throw new Error("Unknown produce profile");
+    throw new Error(
+      `Unknown produce profile: ${data.produce}`
+    );
   }
 
   const missingInputs = [];
 
-  // ----------------------------------------
   // 1. TEMPERATURE RISK
-  // ----------------------------------------
 
   const temperatureRisk = rangeRisk(
     data.temperature,
@@ -72,9 +114,7 @@ export function calculateProduceRisk(data) {
     missingInputs.push("Temperature");
   }
 
-  // ----------------------------------------
   // 2. HUMIDITY RISK
-  // ----------------------------------------
 
   const humidityRisk = rangeRisk(
     data.humidity,
@@ -86,9 +126,7 @@ export function calculateProduceRisk(data) {
     missingInputs.push("Humidity");
   }
 
-  // ----------------------------------------
   // 3. EXPOSURE RISK
-  // ----------------------------------------
 
   let exposureMinutes = null;
 
@@ -103,89 +141,80 @@ export function calculateProduceRisk(data) {
   if (
     exposureMinutes !== null &&
     isValidNumber(profile.exposureLimitHours) &&
-    profile.exposureLimitHours > 0
+    Number(profile.exposureLimitHours) > 0
   ) {
     exposureRisk = clamp(
       (exposureMinutes /
-        (profile.exposureLimitHours * 60)) *
+        (Number(profile.exposureLimitHours) * 60)) *
         100
     );
   } else {
     missingInputs.push("Exposure duration");
   }
 
-  // ----------------------------------------
   // 4. MATURITY RISK
-  // ----------------------------------------
 
   let maturityRisk = null;
 
   if (isValidNumber(profile.maturityRisk)) {
-    const baseMaturityRisk = Number(profile.maturityRisk);
+    const base = Number(profile.maturityRisk);
 
     maturityRisk =
       data.maturity === "Overripe"
-        ? clamp(baseMaturityRisk * 1.5)
+        ? clamp(base * 1.5)
         : data.maturity === "Mature"
-        ? clamp(baseMaturityRisk)
-        : clamp(baseMaturityRisk * 0.5);
+        ? clamp(base)
+        : clamp(base * 0.5);
   } else {
     missingInputs.push("Maturity profile");
   }
 
-  // ----------------------------------------
   // 5. INITIAL QUALITY RISK
-  // ----------------------------------------
 
   let qualityRisk = null;
 
   if (isValidNumber(profile.qualityRisk)) {
-    const baseQualityRisk = Number(profile.qualityRisk);
+    const base = Number(profile.qualityRisk);
 
     qualityRisk =
       data.initialQuality === "Grade C"
-        ? clamp(baseQualityRisk * 2)
+        ? clamp(base * 2)
         : data.initialQuality === "Grade B"
-        ? clamp(baseQualityRisk)
+        ? clamp(base)
         : 0;
   } else {
     missingInputs.push("Quality profile");
   }
 
-  // ----------------------------------------
   // 6. PACKAGING RISK
-  // ----------------------------------------
 
   let packagingRisk = null;
 
   if (isValidNumber(profile.packagingRisk)) {
-    const basePackagingRisk = Number(profile.packagingRisk);
+    const base = Number(profile.packagingRisk);
 
     packagingRisk =
       data.packaging === "Sealed Packaging"
-        ? clamp(basePackagingRisk * 1.5)
+        ? clamp(base * 1.5)
         : data.packaging === "Open Packaging"
-        ? clamp(basePackagingRisk)
-        : clamp(basePackagingRisk * 0.5);
+        ? clamp(base)
+        : clamp(base * 0.5);
   } else {
     missingInputs.push("Packaging profile");
   }
 
-  // ----------------------------------------
   // 7. GAS RESPONSE RISK
-  // ----------------------------------------
+  // Requires a calibrated/normalized 0-100 input.
 
   let gasRisk = null;
 
   if (isValidNumber(data.gasResponse)) {
-    gasRisk = clamp(data.gasResponse);
+    gasRisk = clamp(Number(data.gasResponse));
   } else {
-    missingInputs.push("Gas response");
+    missingInputs.push("Calibrated gas response");
   }
 
-  // ----------------------------------------
   // 8. SHOCK RISK
-  // ----------------------------------------
 
   let shockRisk = null;
 
@@ -197,9 +226,8 @@ export function calculateProduceRisk(data) {
     missingInputs.push("Shock events");
   }
 
-  // ----------------------------------------
   // 9. WEIGHT LOSS RISK
-  // ----------------------------------------
+  // Requires calibrated weight in kilograms.
 
   let weightLoss = null;
   let weightRisk = null;
@@ -219,12 +247,12 @@ export function calculateProduceRisk(data) {
 
     weightRisk = clamp(weightLoss * 5);
   } else {
-    missingInputs.push("Weight history");
+    missingInputs.push("Calibrated weight history");
   }
 
-  // ----------------------------------------
-  // FACTOR OUTPUT
-  // ----------------------------------------
+  // ==========================================
+  // FACTOR VALUES
+  // ==========================================
 
   const factors = {
     temperature: temperatureRisk ?? 0,
@@ -238,10 +266,10 @@ export function calculateProduceRisk(data) {
     weightLoss: weightRisk ?? 0,
   };
 
-  // ----------------------------------------
+  // ==========================================
   // FACTOR WEIGHTS
   // Total = 100%
-  // ----------------------------------------
+  // ==========================================
 
   const weights = {
     temperature: 0.20,
@@ -255,46 +283,25 @@ export function calculateProduceRisk(data) {
     weightLoss: 0.07,
   };
 
-  // ----------------------------------------
-  // WEIGHTED RISK CALCULATION
-  // Only available factors contribute.
-  // Their weights are proportionally adjusted.
-  // ----------------------------------------
+  const validFactors = {
+    temperature: temperatureRisk !== null,
+    humidity: humidityRisk !== null,
+    exposure: exposureRisk !== null,
+    maturity: maturityRisk !== null,
+    initialQuality: qualityRisk !== null,
+    packaging: packagingRisk !== null,
+    gasResponse: gasRisk !== null,
+    shock: shockRisk !== null,
+    weightLoss: weightRisk !== null,
+  };
+
+  // ==========================================
+  // WEIGHTED RISK
+  // Available factors are proportionally weighted.
+  // ==========================================
 
   const availableFactors = Object.keys(weights).filter(
-    (key) => {
-      switch (key) {
-        case "temperature":
-          return temperatureRisk !== null;
-
-        case "humidity":
-          return humidityRisk !== null;
-
-        case "exposure":
-          return exposureRisk !== null;
-
-        case "maturity":
-          return maturityRisk !== null;
-
-        case "initialQuality":
-          return qualityRisk !== null;
-
-        case "packaging":
-          return packagingRisk !== null;
-
-        case "gasResponse":
-          return gasRisk !== null;
-
-        case "shock":
-          return shockRisk !== null;
-
-        case "weightLoss":
-          return weightRisk !== null;
-
-        default:
-          return false;
-      }
-    }
+    (key) => validFactors[key]
   );
 
   const availableWeight = availableFactors.reduce(
@@ -315,15 +322,15 @@ export function calculateProduceRisk(data) {
     clamp(weightedRisk)
   );
 
-  // ----------------------------------------
+  // ==========================================
   // FRESHNESS INDEX
-  // ----------------------------------------
+  // ==========================================
 
   const freshnessIndex = 100 - riskScore;
 
-  // ----------------------------------------
+  // ==========================================
   // RISK STATUS
-  // ----------------------------------------
+  // ==========================================
 
   const status =
     riskScore < 25
@@ -334,14 +341,13 @@ export function calculateProduceRisk(data) {
       ? "High Risk"
       : "Critical Risk";
 
-  // ----------------------------------------
+  // ==========================================
   // DATA COMPLETENESS
-  // ----------------------------------------
+  // ==========================================
 
   const dataCompleteness = Math.round(
     (availableFactors.length /
-      Object.keys(weights).length) *
-      100
+      Object.keys(weights).length) * 100
   );
 
   return {
@@ -357,5 +363,16 @@ export function calculateProduceRisk(data) {
 
     dataCompleteness,
     missingInputs,
+
+    sensorReadings: {
+      temperature: data.temperature ?? null,
+      humidity: data.humidity ?? null,
+      mq135ADC: data.hardware?.mq135ADC ??
+        data.latestHardwareReading?.mq135ADC ?? null,
+      mq3ADC: data.hardware?.mq3ADC ??
+        data.latestHardwareReading?.mq3ADC ?? null,
+      weightRaw: data.hardware?.weightRaw ??
+        data.latestHardwareReading?.weightRaw ?? null,
+    },
   };
 }
