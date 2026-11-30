@@ -57,11 +57,7 @@ export default function OperationsCenter({ shipment, onSelectShipment, hardware,
   const lastRoutePoint = useRef(null);
 
   useEffect(() => {
-    if (!firebaseUser) {
-      setShipments([]);
-      setLoadingShipments(false);
-      return undefined;
-    }
+    if (!firebaseUser) return undefined;
     return onValue(ref(database, "shipmentDirectory"), (snapshot) => {
       const data = snapshot.val() || {};
       const records = Object.entries(data)
@@ -86,11 +82,7 @@ export default function OperationsCenter({ shipment, onSelectShipment, hardware,
   useEffect(() => {
     let active = true;
     async function readClaims() {
-      if (!firebaseUser) {
-        setRole("viewer");
-        setRoleSource("Login required");
-        return;
-      }
+      if (!firebaseUser) return;
       try {
         const token = await firebaseUser.getIdTokenResult();
         if (!active) return;
@@ -111,10 +103,7 @@ export default function OperationsCenter({ shipment, onSelectShipment, hardware,
   }, [firebaseUser]);
 
   useEffect(() => {
-    if (!firebaseUser) {
-      setDiagnostics(null);
-      return undefined;
-    }
+    if (!firebaseUser) return undefined;
     return onValue(ref(database, "devices/FRESHTRACKER-ESP32-01/diagnostics"), (snapshot) => {
       setDiagnostics(snapshot.val() || null);
     }, (error) => console.error("Device diagnostics subscription:", error));
