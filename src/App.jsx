@@ -2492,6 +2492,7 @@ export default function App() {
         {/* STAGES 6–10: OPERATIONS CENTER */}
         <OperationsCenter
           shipment={shipment}
+          status={visibleShipmentStatus}
           hardware={hardware}
           risk={risk}
           firebaseUser={firebaseUser}
