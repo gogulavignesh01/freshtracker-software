@@ -420,7 +420,7 @@ export default function App() {
   // ==========================================
 
   useEffect(() => {
-    if (!firebaseUser) return;
+    if (!canManageOperations) return;
 
     const score = Number(risk.riskScore);
     if (!Number.isFinite(score)) return;
@@ -484,6 +484,7 @@ export default function App() {
     risk.riskScore,
     monitoringMode,
     firebaseUser,
+    canManageOperations,
   ]);
 
   // ==========================================
@@ -491,7 +492,7 @@ export default function App() {
   // ==========================================
 
   useEffect(() => {
-    if (!firebaseUser || !shipment.shipmentId) return;
+    if (!canManageOperations || !shipment.shipmentId) return;
 
     const score = Number(risk.riskScore);
 
@@ -550,6 +551,7 @@ export default function App() {
   }, [
     risk.riskScore,
     firebaseUser,
+    canManageOperations,
     shipment.shipmentId,
     selectedProduce,
     hardware,
@@ -698,6 +700,10 @@ export default function App() {
   // ==========================================
 
   const handleShipmentUpload = async () => {
+    if (!canManageOperations) {
+      setShipmentUploadStatus("An operator or admin role is required to upload shipment data.");
+      return;
+    }
     try {
       setUploadingShipment(true);
       setShipmentUploadStatus("");
@@ -874,7 +880,7 @@ export default function App() {
       );
     });
 
-    if (firebaseUser) {
+    if (canManageOperations) {
       logShipmentEvent(
         shipment.shipmentId,
         "RISK_OBSERVATION_RECORDED",
@@ -951,7 +957,7 @@ export default function App() {
   // ==========================================
 
   useEffect(() => {
-    if (!firebaseUser || !shipment.shipmentId) return;
+    if (!canManageOperations || !shipment.shipmentId) return;
 
     if (lastLoggedAlertSignature.current === alertSignature) {
       return;
@@ -988,6 +994,7 @@ export default function App() {
   }, [
     alertSignature,
     firebaseUser,
+    canManageOperations,
     shipment.shipmentId,
     selectedProduce,
     risk.riskScore,
