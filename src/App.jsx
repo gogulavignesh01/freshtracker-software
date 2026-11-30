@@ -1,5 +1,5 @@
 
-import { useEffect, useState, useRef } from "react";
+import { useEffect, useState, useRef, useMemo } from "react";
 
 import {
   logShipmentEvent,
@@ -166,8 +166,6 @@ export default function App() {
 
   useEffect(() => {
     if (!firebaseUser || !shipment.shipmentId) {
-      setFirebaseReadings([]);
-      setReadingLoading(false);
       return;
     }
 
@@ -201,7 +199,6 @@ export default function App() {
 
   useEffect(() => {
     if (!firebaseUser) {
-      setLatestHardwareReading(null);
       return;
     }
 
@@ -230,8 +227,6 @@ export default function App() {
 
   useEffect(() => {
     if (!firebaseUser || !shipment.shipmentId) {
-      setShipmentEvents([]);
-      setEventLoading(false);
       return;
     }
 
@@ -297,7 +292,10 @@ export default function App() {
   // LIVE HARDWARE VALUES
   // ==========================================
 
-  const hardware = latestHardwareReading;
+  const visibleFirebaseReadings = firebaseUser ? firebaseReadings : [];
+  const visibleShipmentEvents = firebaseUser ? shipmentEvents : [];
+
+  const hardware = firebaseUser ? latestHardwareReading : null;
 
   const gpsValid =
     hardware?.gpsValid === true &&
@@ -326,7 +324,7 @@ export default function App() {
     sim800l: false,
   };
 
-  const hardwareConnected = Boolean(latestHardwareReading);
+  const hardwareConnected = Boolean(hardware);
 
   // ==========================================
   // RISK CALCULATION
@@ -783,7 +781,7 @@ export default function App() {
     ? Number(hardware.shockCount)
     : Number(shipment.shockCount);
 
-  const alerts = [
+  const alerts = useMemo(() => [
     alertTemperature > profile.temperature.max
       ? `Temperature is above the ${profile.name} profile range (${alertTemperature} °C).`
       : null,
@@ -799,7 +797,13 @@ export default function App() {
     risk.riskScore >= 75
       ? "Critical deterioration risk. Inspect the produce immediately."
       : null,
-  ].filter(Boolean);
+  ].filter(Boolean), [
+    alertTemperature,
+    alertHumidity,
+    alertShockCount,
+    profile,
+    risk.riskScore,
+  ]);
 
   // Use condition keys rather than changing sensor values so one ongoing
   // condition creates one alert, not a new alert for every 30-second sample.
@@ -859,6 +863,7 @@ export default function App() {
     alertHumidity,
     alertShockCount,
     hardware,
+    alerts,
   ]);
 
   // ==========================================
@@ -946,7 +951,7 @@ export default function App() {
         <section className="control-panel">
           <h3>Hardware Debug Information</h3>
 
-          <p>Selected shipment history records: {firebaseReadings.length}</p>
+          <p>Selected shipment history records: {visibleFirebaseReadings.length}</p>
 
           <p>Physical device ID: {DEVICE_ID}</p>
 
@@ -1971,7 +1976,7 @@ export default function App() {
 
             <div className="distance-card">
               <small>TOTAL STORED READINGS</small>
-              <strong>{firebaseReadings.length}</strong>
+              <strong>{visibleFirebaseReadings.length}</strong>
             </div>
 
             <div className="distance-card">
@@ -1991,14 +1996,14 @@ export default function App() {
             <p>Please log in to view shipment readings.</p>
           ) : readingLoading ? (
             <p>Retrieving shipment history...</p>
-          ) : firebaseReadings.length === 0 ? (
+          ) : visibleFirebaseReadings.length === 0 ? (
             <p>No shipment readings found.</p>
           ) : (
             <div className="firebase-history">
 
               <h4>All Stored Readings</h4>
 
-              {firebaseReadings.map((reading, index) => {
+              {visibleFirebaseReadings.map((reading, index) => {
                 const isHardware =
                   reading.source === "ESP32 Hardware";
 
@@ -2199,14 +2204,14 @@ export default function App() {
 
             <div className="distance-card">
               <small>TOTAL EVENTS</small>
-              <strong>{shipmentEvents.length}</strong>
+              <strong>{visibleShipmentEvents.length}</strong>
             </div>
 
             <div className="distance-card">
               <small>CRITICAL EVENTS</small>
               <strong>
                 {
-                  shipmentEvents.filter(
+                  visibleShipmentEvents.filter(
                     (event) =>
                       event.severity === "critical"
                   ).length
@@ -2218,7 +2223,7 @@ export default function App() {
               <small>ALERT EVENTS</small>
               <strong>
                 {
-                  shipmentEvents.filter(
+                  visibleShipmentEvents.filter(
                     (event) =>
                       String(event.eventType || "").includes("ALERT")
                   ).length
@@ -2232,7 +2237,7 @@ export default function App() {
             <p>Please log in to view shipment events.</p>
           ) : eventLoading ? (
             <p>Loading shipment events...</p>
-          ) : shipmentEvents.length === 0 ? (
+          ) : visibleShipmentEvents.length === 0 ? (
             <p>
               No shipment events recorded yet. Risk changes and
               alerts will appear here when detected.
@@ -2240,7 +2245,7 @@ export default function App() {
           ) : (
             <div className="firebase-history">
 
-              {shipmentEvents.map((event, index) => (
+              {visibleShipmentEvents.map((event, index) => (
                 <div
                   className="sensor-card"
                   key={event.id || index}
