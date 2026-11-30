@@ -47,6 +47,9 @@ export default function OperationsCenter({ shipment, status = "In Transit", onSe
   const [newOrigin, setNewOrigin] = useState("");
   const [newDestination, setNewDestination] = useState("");
   const [routeConfig, setRouteConfig] = useState({ destinationLatitude: "", destinationLongitude: "", geofenceRadiusKm: "1" });
+  const [routeStartPoint, setRouteStartPoint] = useState("");
+  const [routeEndPoint, setRouteEndPoint] = useState("");
+  const [mapSearchType, setMapSearchType] = useState("vegetable wholesale markets");
   const [routeMessage, setRouteMessage] = useState("");
   const [routeConfigLoaded, setRouteConfigLoaded] = useState(false);
   const [routePointCount, setRoutePointCount] = useState(0);
@@ -121,6 +124,8 @@ export default function OperationsCenter({ shipment, status = "In Transit", onSe
         destinationLongitude: value.destinationLongitude ?? "",
         geofenceRadiusKm: value.geofenceRadiusKm ?? "1",
       });
+      setRouteStartPoint(value.startPoint || shipment?.origin || "");
+      setRouteEndPoint(value.endPoint || shipment?.destination || "");
       setRouteConfigLoaded(true);
     }, (error) => {
       console.error("Route configuration subscription:", error);
@@ -240,19 +245,38 @@ export default function OperationsCenter({ shipment, status = "In Transit", onSe
   };
 
   const saveRoute = async () => {
+    const startPoint = routeStartPoint.trim();
+    const endPoint = routeEndPoint.trim();
     const latitude = numberOrNull(routeConfig.destinationLatitude);
     const longitude = numberOrNull(routeConfig.destinationLongitude);
     const radius = numberOrNull(routeConfig.geofenceRadiusKm);
-    if (latitude === null || latitude < -90 || latitude > 90 || longitude === null || longitude < -180 || longitude > 180 || radius === null || radius <= 0 || radius > 100) {
-      setRouteMessage("Enter valid destination coordinates and a radius between 0 and 100 km.");
+    const hasAnyCoordinates = latitude !== null || longitude !== null;
+    const validCoordinates = latitude !== null && latitude >= -90 && latitude <= 90 &&
+      longitude !== null && longitude >= -180 && longitude <= 180;
+    if (!startPoint || !endPoint) {
+      setRouteMessage("Enter both a starting point and a destination.");
+      return;
+    }
+    if (hasAnyCoordinates && !validCoordinates) {
+      setRouteMessage("Enter both valid destination coordinates, or leave both blank to use address-only mapping.");
+      return;
+    }
+    if (radius === null || radius <= 0 || radius > 100) {
+      setRouteMessage("Enter a geofence radius greater than 0 and no more than 100 km.");
       return;
     }
     try {
       await set(ref(database, `shipments/${shipment.shipmentId}/routeConfig`), {
-        destinationLatitude: latitude, destinationLongitude: longitude,
-        geofenceRadiusKm: radius, updatedAt: Date.now(), updatedBy: firebaseUser.uid,
+        startPoint,
+        endPoint,
+        ...(validCoordinates ? { destinationLatitude: latitude, destinationLongitude: longitude } : {}),
+        geofenceRadiusKm: radius,
+        updatedAt: Date.now(),
+        updatedBy: firebaseUser.uid,
       });
-      setRouteMessage("Route and geofence settings saved.");
+      setRouteMessage(validCoordinates
+        ? "Starting point, destination, route and geofence settings saved."
+        : "Starting point and destination saved. Add destination coordinates later to enable the GPS geofence.");
     } catch (error) {
       setRouteMessage(`Could not save route: ${error.message}`);
     }
@@ -269,6 +293,32 @@ export default function OperationsCenter({ shipment, status = "In Transit", onSe
   const freshnessBand = estimatedRemainingHours === null ? "Insufficient data" :
     estimatedRemainingHours <= produceProfile.exposureLimitHours * 0.2 ? "Urgent inspection" :
     estimatedRemainingHours <= produceProfile.exposureLimitHours * 0.5 ? "Monitor closely" : "Within heuristic estimate";
+  const riskScore = numberOrNull(risk?.riskScore);
+  const routeRiskLevel = riskScore === null ? "UNKNOWN" :
+    riskScore >= 75 ? "CRITICAL" : riskScore >= 50 ? "HIGH" :
+    riskScore >= 25 ? "CAUTION / MEDIUM" : "SAFE";
+  const routeRiskGuidance = riskScore === null
+    ? "Risk data is unavailable. Review the shipment condition before choosing a route."
+    : riskScore >= 75
+      ? "CRITICAL: prioritize prompt delivery to an appropriate receiving or distribution centre and inspect the produce. This is an advisory, not an automatic reroute."
+      : riskScore >= 50
+        ? "HIGH: prioritize a direct route and monitor the shipment closely."
+        : riskScore >= 25
+          ? "CAUTION / MEDIUM: monitor condition and consider a suitable nearby market or distribution centre."
+          : "SAFE: normal route planning. Continue routine monitoring.";
+  const routeMapQuery = routeStartPoint.trim() && routeEndPoint.trim()
+    ? `https://maps.google.com/maps?saddr=${encodeURIComponent(routeStartPoint.trim())}&daddr=${encodeURIComponent(routeEndPoint.trim())}&output=embed`
+    : "";
+  const nearbyMapQuery = routeEndPoint.trim() || routeStartPoint.trim();
+  const nearbyMapUrl = nearbyMapQuery
+    ? `https://maps.google.com/maps?q=${encodeURIComponent(mapSearchType + " near " + nearbyMapQuery)}&output=embed`
+    : "";
+  const googleDirectionsUrl = routeStartPoint.trim() && routeEndPoint.trim()
+    ? `https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(routeStartPoint.trim())}&destination=${encodeURIComponent(routeEndPoint.trim())}`
+    : "";
+  const googleNearbyUrl = nearbyMapQuery
+    ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(mapSearchType + " near " + nearbyMapQuery)}`
+    : "";
 
   return (
     <section className="control-panel operations-center">
@@ -302,6 +352,41 @@ export default function OperationsCenter({ shipment, status = "In Transit", onSe
             <div className="operations-actions"><button type="button" onClick={createShipment} disabled={!canOperate}>Create shipment</button></div>
             {createMessage && <p role="status">{createMessage}</p>}
             <p className="operations-note">{loadingShipments ? "Loading shipment directory…" : `${shipments.length} shipment record(s) found.`} The directory is indexed separately so shipment history is not downloaded just to populate this list. The currently selected legacy shipment is retained.</p>
+          </div>
+
+          <div className="operations-section">
+            <h4>Market Finder · Live route map</h4>
+            <p>Enter any town, city, village, market or full address. The map is embedded here and is not restricted to Madurai or Chennai.</p>
+            <div className="operations-form-grid">
+              <label>Starting point<input value={routeStartPoint} onChange={(event) => setRouteStartPoint(event.target.value)} placeholder="e.g. Dindigul, Tamil Nadu" /></label>
+              <label>Destination point<input value={routeEndPoint} onChange={(event) => setRouteEndPoint(event.target.value)} placeholder="e.g. Koyambedu Market, Chennai" /></label>
+              <label>Nearby place to find<select value={mapSearchType} onChange={(event) => setMapSearchType(event.target.value)}>
+                <option value="vegetable wholesale markets">Vegetable wholesale markets</option>
+                <option value="vegetable markets">Vegetable markets</option>
+                <option value="vegetable distribution centres">Vegetable distribution centres</option>
+                <option value="agricultural produce markets">Agricultural produce markets</option>
+              </select></label>
+            </div>
+            <div className="operations-grid">
+              <div className="distance-card"><small>CURRENT SHIPMENT RISK</small><strong>{routeRiskLevel}{riskScore === null ? "" : ` · ${riskScore}/100`}</strong></div>
+              <div className="distance-card"><small>ROUTE ADVISORY</small><strong>{riskScore === null ? "Awaiting risk data" : riskScore >= 75 ? "Urgent delivery review" : riskScore >= 50 ? "Prioritize direct route" : riskScore >= 25 ? "Monitor route" : "Normal planning"}</strong></div>
+            </div>
+            <p className="operations-note">{routeRiskGuidance} Risk bands use the existing FreshTracker limits: SAFE 0–24, CAUTION/MEDIUM 25–49, HIGH 50–74 and CRITICAL 75–100. Monitoring intervals remain 15 min, 5 min, 1 min and 30 sec respectively.</p>
+            <div className="operations-actions">
+              <button type="button" onClick={saveRoute} disabled={!canOperate || !routeConfigLoaded}>Save route to selected shipment</button>
+              <a href={googleDirectionsUrl || undefined} target="_blank" rel="noreferrer" aria-disabled={!googleDirectionsUrl} className={!googleDirectionsUrl ? "operations-link disabled" : "operations-link"}>Open directions in Google Maps</a>
+              <a href={googleNearbyUrl || undefined} target="_blank" rel="noreferrer" aria-disabled={!googleNearbyUrl} className={!googleNearbyUrl ? "operations-link disabled" : "operations-link"}>Open nearby places in Google Maps</a>
+            </div>
+            {routeMessage && <p role="status">{routeMessage}</p>}
+            <div className="operations-map-frame">
+              {routeMapQuery ? <iframe title="Shipment route map" src={routeMapQuery} loading="lazy" referrerPolicy="no-referrer-when-downgrade" allowFullScreen /> :
+                <div className="operations-map-placeholder">Enter both a starting point and destination to display the route here.</div>}
+            </div>
+            <div className="operations-map-frame">
+              {nearbyMapUrl ? <iframe title="Nearby vegetable markets and distribution centres" src={nearbyMapUrl} loading="lazy" referrerPolicy="no-referrer-when-downgrade" allowFullScreen /> :
+                <div className="operations-map-placeholder">Enter a starting point or destination to search nearby markets and distribution centres.</div>}
+            </div>
+            <p className="operations-note">Nearby search is centred on the destination when supplied, otherwise the starting point. Google Maps supplies place listings and directions; availability, opening hours and suitability must be confirmed with the provider.</p>
           </div>
 
           <div className="operations-section">
