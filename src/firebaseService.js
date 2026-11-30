@@ -4,6 +4,7 @@ import {
   push,
   set,
   onValue,
+  update,
 } from "firebase/database";
 
 import { database } from "./firebase";
@@ -246,11 +247,18 @@ export async function updateShipmentStatus(
     throw new Error("Unsupported shipment status.");
   }
 
+  const updatedAt = Date.now();
   await set(ref(database, `shipments/${shipmentId}/status`), {
     shipmentId,
     status,
     updatedBy,
-    updatedAt: Date.now(),
+    updatedAt,
+  });
+
+  await update(ref(database, `shipmentDirectory/${shipmentId}`), {
+    status,
+    updatedBy,
+    updatedAt,
   });
 
   return true;
