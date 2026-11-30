@@ -3,7 +3,6 @@ import { onValue, push, ref, set } from "firebase/database";
 import { database } from "../firebase";
 import { produceProfiles } from "../data/produceprofiles";
 
-const STATUSES = ["In Transit", "Delayed", "Delivered"];
 const numberOrNull = (value) => value !== null && value !== undefined && value !== "" && Number.isFinite(Number(value)) ? Number(value) : null;
 
 function distanceKm(aLat, aLng, bLat, bLng) {
@@ -50,6 +49,7 @@ export default function OperationsCenter({ shipment, onSelectShipment, hardware,
   const [routeConfig, setRouteConfig] = useState({ destinationLatitude: "", destinationLongitude: "", geofenceRadiusKm: "1" });
   const [routeMessage, setRouteMessage] = useState("");
   const [routeConfigLoaded, setRouteConfigLoaded] = useState(false);
+  const [routePointCount, setRoutePointCount] = useState(0);
   const [diagnostics, setDiagnostics] = useState(null);
   const [role, setRole] = useState("viewer");
   const [roleSource, setRoleSource] = useState("No authenticated session");
@@ -110,10 +110,7 @@ export default function OperationsCenter({ shipment, onSelectShipment, hardware,
   }, [firebaseUser]);
 
   useEffect(() => {
-    if (!firebaseUser || !shipment?.shipmentId) {
-      setRouteConfigLoaded(false);
-      return undefined;
-    }
+    if (!firebaseUser || !shipment?.shipmentId) return undefined;
     lastGeofenceState.current = null;
     lastRoutePoint.current = null;
     return onValue(ref(database, `shipments/${shipment.shipmentId}/routeConfig`), (snapshot) => {
@@ -128,6 +125,14 @@ export default function OperationsCenter({ shipment, onSelectShipment, hardware,
       console.error("Route configuration subscription:", error);
       setRouteConfigLoaded(true);
     });
+  }, [firebaseUser, shipment?.shipmentId]);
+
+  useEffect(() => {
+    if (!firebaseUser || !shipment?.shipmentId) return undefined;
+    return onValue(ref(database, `shipments/${shipment.shipmentId}/routePoints`), (snapshot) => {
+      const points = snapshot.val() || {};
+      setRoutePointCount(Object.keys(points).length);
+    }, (error) => console.error("Route history subscription:", error));
   }, [firebaseUser, shipment?.shipmentId]);
 
   const canOperate = Boolean(firebaseUser) && role !== "viewer";
@@ -294,6 +299,7 @@ export default function OperationsCenter({ shipment, onSelectShipment, hardware,
             <h4>Stage 7 · GPS route and destination geofence</h4>
             <div className="operations-grid">
               <div className="distance-card"><small>GPS FIX</small><strong>{currentGps ? "Valid" : "Waiting"}</strong></div>
+              <div className="distance-card"><small>STORED ROUTE POINTS</small><strong>{routePointCount}</strong></div>
               <div className="distance-card"><small>DISTANCE TO DESTINATION</small><strong>{destinationDistance === null ? "Not configured" : `${destinationDistance.toFixed(2)} km`}</strong></div>
               <div className="distance-card"><small>GEOFENCE</small><strong>{destinationDistance === null ? "Inactive" : destinationDistance <= (Number(routeConfig.geofenceRadiusKm) || 1) ? "Inside radius" : "Outside radius"}</strong></div>
             </div>
