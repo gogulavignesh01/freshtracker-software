@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { get, onValue, push, ref, set } from "firebase/database";
+import { onValue, push, ref, set } from "firebase/database";
 import { database } from "../firebase";
 import { produceProfiles } from "../data/produceprofiles";
 
@@ -62,24 +62,26 @@ export default function OperationsCenter({ shipment, onSelectShipment, hardware,
       setLoadingShipments(false);
       return undefined;
     }
-    setLoadingShipments(true);
-    return onValue(ref(database, "shipments"), (snapshot) => {
+    return onValue(ref(database, "shipmentDirectory"), (snapshot) => {
       const data = snapshot.val() || {};
       const records = Object.entries(data)
         .filter(([, value]) => value && typeof value === "object")
         .map(([id, value]) => ({
           ...shipmentFromRecord(id, value),
-          status: value.status?.status || "In Transit",
-          createdAt: value.metadata?.createdAt || null,
+          status: value.status || "In Transit",
+          createdAt: value.createdAt || null,
         }))
         .sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
-      setShipments(records);
+      const current = records.some((item) => item.shipmentId === shipment?.shipmentId)
+        ? records
+        : [{ ...shipment, status: "In Transit" }, ...records];
+      setShipments(current);
       setLoadingShipments(false);
     }, (error) => {
       console.error("Shipment directory listener:", error);
       setLoadingShipments(false);
     });
-  }, [firebaseUser]);
+  }, [firebaseUser, shipment?.shipmentId]);
 
   useEffect(() => {
     let active = true;
@@ -93,9 +95,9 @@ export default function OperationsCenter({ shipment, onSelectShipment, hardware,
         const token = await firebaseUser.getIdTokenResult();
         if (!active) return;
         const claimedRole = String(token.claims.role || token.claims.freshTrackerRole || "").toLowerCase();
-        const normalized = ["admin", "operator", "viewer"].includes(claimedRole) ? claimedRole : "operator";
+        const normalized = ["admin", "operator", "viewer"].includes(claimedRole) ? claimedRole : "viewer";
         setRole(normalized);
-        setRoleSource(claimedRole ? "Firebase custom claim" : "Authenticated-user fallback (configure custom claims before production)");
+        setRoleSource(claimedRole ? "Firebase custom claim" : "No role claim · read-only until assigned");
       } catch (error) {
         console.error("Role claim lookup failed:", error);
         if (active) {
@@ -123,7 +125,6 @@ export default function OperationsCenter({ shipment, onSelectShipment, hardware,
       setRouteConfigLoaded(false);
       return undefined;
     }
-    setRouteConfigLoaded(false);
     lastGeofenceState.current = null;
     lastRoutePoint.current = null;
     return onValue(ref(database, `shipments/${shipment.shipmentId}/routeConfig`), (snapshot) => {
@@ -215,6 +216,10 @@ export default function OperationsCenter({ shipment, onSelectShipment, hardware,
     };
     try {
       await set(ref(database, `shipments/${shipmentId}/metadata`), record.metadata);
+      await set(ref(database, `shipmentDirectory/${shipmentId}`), {
+        shipmentId, produce, origin: record.metadata.origin, destination: record.metadata.destination,
+        status: "In Transit", createdAt: record.metadata.createdAt, createdBy: firebaseUser.uid,
+      });
       await set(ref(database, `shipments/${shipmentId}/status`), record.status);
       const eventRef = push(ref(database, `shipments/${shipmentId}/eventLogs`));
       await set(eventRef, {
@@ -293,7 +298,7 @@ export default function OperationsCenter({ shipment, onSelectShipment, hardware,
             </div>
             <div className="operations-actions"><button type="button" onClick={createShipment} disabled={!canOperate}>Create shipment</button></div>
             {createMessage && <p role="status">{createMessage}</p>}
-            <p className="operations-note">{loadingShipments ? "Loading shipment directory…" : `${shipments.length} shipment record(s) found.`} Older records without metadata remain selectable by their Firebase shipment ID.</p>
+            <p className="operations-note">{loadingShipments ? "Loading shipment directory…" : `${shipments.length} shipment record(s) found.`} The directory is indexed separately so shipment history is not downloaded just to populate this list. The currently selected legacy shipment is retained.</p>
           </div>
 
           <div className="operations-section">
@@ -348,7 +353,7 @@ export default function OperationsCenter({ shipment, onSelectShipment, hardware,
               <div className="distance-card"><small>OPERATOR</small><strong>Manage shipments</strong></div>
               <div className="distance-card"><small>ADMIN</small><strong>Full operations</strong></div>
             </div>
-            <p className="operations-note">Roles are read from Firebase Authentication custom claims named role or freshTrackerRole. The operator fallback preserves current signed-in behavior during migration. UI checks are not a security boundary: configure matching Realtime Database rules and issue claims from a trusted Admin SDK environment before production. Never grant roles from client-side code.</p>
+            <p className="operations-note">Roles are read from Firebase Authentication custom claims named role or freshTrackerRole. Accounts without an explicit role claim are read-only by default. UI checks are not a security boundary: configure matching Realtime Database rules and issue claims from a trusted Admin SDK environment before production. Never grant roles from client-side code.</p>
             {canAdmin && <p>Admin claim detected. Assign roles through your trusted server/Admin SDK, not this browser.</p>}
           </div>
         </>
