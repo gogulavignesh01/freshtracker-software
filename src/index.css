@@ -1359,3 +1359,41 @@ button {
     font-size: 9px;
   }
 }
+
+
+/* ==========================================
+   STAGE 4: SHIPMENT LIFECYCLE CONTROLS
+========================================== */
+
+.shipment-status-control {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  max-width: 420px;
+  margin-top: 22px;
+  color: #435449;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.shipment-status-control select {
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 38px 10px 12px;
+  border: 1px solid #d7e2d9;
+  border-radius: 8px;
+  background: #ffffff;
+  color: var(--text-primary);
+  font-size: 13px;
+}
+
+.shipment-status-control select:focus {
+  outline: 2px solid rgba(49, 145, 90, 0.2);
+  border-color: var(--green-600);
+}
+
+.shipment-status-note {
+  margin-top: 12px;
+  color: #795d29;
+  font-size: 12px;
+}
