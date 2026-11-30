@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { onValue, push, ref, set } from "firebase/database";
 import { database } from "../firebase";
 import { produceProfiles } from "../data/produceprofiles";
@@ -53,6 +53,7 @@ export default function OperationsCenter({ shipment, status = "In Transit", onSe
   const [diagnostics, setDiagnostics] = useState(null);
   const [role, setRole] = useState("viewer");
   const [roleSource, setRoleSource] = useState("No authenticated session");
+  const [now, setNow] = useState(null);
   const lastGeofenceState = useRef(null);
   const lastRoutePoint = useRef(null);
 
@@ -77,7 +78,7 @@ export default function OperationsCenter({ shipment, status = "In Transit", onSe
       console.error("Shipment directory listener:", error);
       setLoadingShipments(false);
     });
-  }, [firebaseUser, shipment?.shipmentId]);
+  }, [firebaseUser, shipment, status]);
 
   useEffect(() => {
     let active = true;
@@ -141,17 +142,25 @@ export default function OperationsCenter({ shipment, status = "In Transit", onSe
     numberOrNull(hardware?.latitude) !== null &&
     numberOrNull(hardware?.longitude) !== null;
   const heartbeatTime = numberOrNull(diagnostics?.lastSeen ?? diagnostics?.timestamp);
-  const heartbeatAgeSeconds = heartbeatTime === null ? null : Math.max(0, (Date.now() - heartbeatTime) / 1000);
+
+  useEffect(() => {
+    if (heartbeatTime === null) return undefined;
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [heartbeatTime]);
+
+  const heartbeatAgeSeconds = heartbeatTime === null || now === null
+    ? null
+    : Math.max(0, (now - heartbeatTime) / 1000);
   const deviceState = diagnostics?.online === false || heartbeatAgeSeconds === null
     ? "UNKNOWN"
     : heartbeatAgeSeconds > 90 ? "OFFLINE" : "ONLINE";
 
-  const destinationDistance = useMemo(() => {
-    const lat = numberOrNull(routeConfig.destinationLatitude);
-    const lng = numberOrNull(routeConfig.destinationLongitude);
-    if (!currentGps || lat === null || lng === null) return null;
-    return distanceKm(Number(hardware.latitude), Number(hardware.longitude), lat, lng);
-  }, [routeConfig.destinationLatitude, routeConfig.destinationLongitude, currentGps, hardware?.latitude, hardware?.longitude]);
+  const destinationLatitude = numberOrNull(routeConfig.destinationLatitude);
+  const destinationLongitude = numberOrNull(routeConfig.destinationLongitude);
+  const destinationDistance = currentGps && destinationLatitude !== null && destinationLongitude !== null
+    ? distanceKm(Number(hardware.latitude), Number(hardware.longitude), destinationLatitude, destinationLongitude)
+    : null;
 
   useEffect(() => {
     if (!firebaseUser || !shipment?.shipmentId || !currentGps || role === "viewer") return;
