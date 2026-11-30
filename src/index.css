@@ -1639,3 +1639,53 @@ button {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+
+/* Embedded route and nearby produce market maps */
+
+.operations-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 40px;
+  padding: 9px 15px;
+  border: 1px solid var(--green-700);
+  border-radius: 8px;
+  color: var(--green-800);
+  background: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  text-decoration: none;
+}
+.operations-link:hover {
+  background: var(--green-50);
+}
+.operations-link.disabled,
+.operations-link[aria-disabled="true"] {
+  opacity: .5;
+  pointer-events: none;
+}
+.operations-map-frame {
+  width: 100%;
+  min-height: 320px;
+  margin: 14px 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: #f2f6f2;
+}
+.operations-map-frame iframe {
+  display: block;
+  width: 100%;
+  height: 320px;
+  border: 0;
+}
+.operations-map-placeholder {
+  display: grid;
+  min-height: 320px;
+  place-items: center;
+  padding: 24px;
+  color: var(--text-secondary);
+  text-align: center;
+  font-size: 13px;
+}
