@@ -15,9 +15,6 @@ const isValidNumber = (value) =>
   value !== "" &&
   Number.isFinite(Number(value));
 
-const toNumber = (value, fallback = 0) =>
-  isValidNumber(value) ? Number(value) : fallback;
-
 // ==========================================
 // SENSOR INPUT NORMALIZATION
 // Supports existing dashboard and ESP32 fields
