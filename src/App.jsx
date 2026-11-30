@@ -31,6 +31,7 @@ import FreshnessGauge from "./components/FreshnessGauge";
 import RiskBreakdown from "./components/RiskBreakdown";
 import RiskValidationReport from "./components/RiskValidationReport";
 import ShipmentAnalytics from "./components/ShipmentAnalytics";
+import OperationsCenter from "./components/OperationsCenter";
 
 import { testFirebaseConnection } from "./firebaseTest";
 
@@ -2460,6 +2461,38 @@ export default function App() {
           )}
 
         </section>
+
+        {/* STAGES 6–10: OPERATIONS CENTER */}
+        <OperationsCenter
+          shipment={shipment}
+          hardware={hardware}
+          risk={risk}
+          firebaseUser={firebaseUser}
+          onSelectShipment={(nextShipment) => {
+            const nextProduce = produceProfiles[nextShipment.produce]
+              ? nextShipment.produce
+              : "okra";
+            setSelectedProduce(nextProduce);
+            setShipment((previous) => ({
+              ...previous,
+              ...nextShipment,
+              produce: nextProduce,
+            }));
+            activeShipmentRef.current = nextShipment.shipmentId;
+            previousRiskShipment.current = nextShipment.shipmentId;
+            previousRiskMode.current = null;
+            lastLoggedAlertSignature.current = "";
+            setFirebaseReadings([]);
+            setShipmentEvents([]);
+            setLoadedReadingKey(null);
+            setLoadedEventKey(null);
+            setLoadedStatusKey(null);
+            setShipmentStatus("In Transit");
+            setDistanceTravelledKm(0);
+            setRiskHistory([]);
+            setConfirmedSpoiled(false);
+          }}
+        />
 
         {/* STAGE 5: SHIPMENT ANALYTICS & REPORTS */}
         <ShipmentAnalytics
