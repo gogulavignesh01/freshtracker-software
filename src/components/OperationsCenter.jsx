@@ -39,7 +39,7 @@ function shipmentFromRecord(id, record) {
   };
 }
 
-export default function OperationsCenter({ shipment, onSelectShipment, hardware, risk, firebaseUser }) {
+export default function OperationsCenter({ shipment, status = "In Transit", onSelectShipment, hardware, risk, firebaseUser }) {
   const [shipments, setShipments] = useState([]);
   const [loadingShipments, setLoadingShipments] = useState(true);
   const [createMessage, setCreateMessage] = useState("");
@@ -70,7 +70,7 @@ export default function OperationsCenter({ shipment, onSelectShipment, hardware,
         .sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
       const current = records.some((item) => item.shipmentId === shipment?.shipmentId)
         ? records
-        : [{ ...shipment, status: "In Transit" }, ...records];
+        : [{ ...shipment, status }, ...records];
       setShipments(current);
       setLoadingShipments(false);
     }, (error) => {
