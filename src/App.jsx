@@ -32,26 +32,39 @@ import RiskValidationReport from "./components/RiskValidationReport";
 import { testFirebaseConnection } from "./firebaseTest";
 
 export default function App() {
+  const [notificationPermission, setNotificationPermission] = useState(() =>
+    typeof window !== "undefined" && "Notification" in window
+      ? window.Notification.permission
+      : "unsupported"
+  );
+
   // ==========================================
   // NOTIFICATION PERMISSION
   // ==========================================
 
   const enableNotifications = async () => {
-    if (!("Notification" in window)) {
+    if (typeof window === "undefined" || !("Notification" in window)) {
+      setNotificationPermission("unsupported");
       alert("Browser notifications are not supported.");
       return;
     }
 
     try {
       const permission = await Notification.requestPermission();
+      setNotificationPermission(permission);
 
       if (permission === "granted") {
         new Notification("FreshTracker", {
           body: "Shipment monitoring notifications enabled!",
         });
+      } else if (permission === "denied") {
+        alert("Notifications are blocked for this site. Allow them in your browser site settings.");
       }
     } catch (error) {
       console.error("Notification permission error:", error);
+      setNotificationPermission(
+        typeof Notification !== "undefined" ? Notification.permission : "unsupported"
+      );
     }
   };
 
@@ -60,6 +73,7 @@ export default function App() {
   // ==========================================
 
   const previousRiskMode = useRef(null);
+  const previousRiskShipment = useRef(initialShipmentData.shipmentId);
   const lastLoggedAlertSignature = useRef("");
   const activeShipmentRef = useRef(initialShipmentData.shipmentId);
 
@@ -112,7 +126,7 @@ export default function App() {
     Number.isFinite(Number(value));
 
   const getRiskMode = (score) => {
-    if (!Number.isFinite(Number(score))) return "SAFE";
+    if (score === null || score === undefined || score === "" || !Number.isFinite(Number(score))) return null;
     if (score >= 75) return "CRITICAL";
     if (score >= 50) return "HIGH";
     if (score >= 25) return "CAUTION";
@@ -258,6 +272,7 @@ export default function App() {
       `${value.toUpperCase()}-2026-001`;
 
     activeShipmentRef.current = newShipmentId;
+    previousRiskShipment.current = newShipmentId;
     previousRiskMode.current = null;
     lastLoggedAlertSignature.current = "";
 
@@ -331,8 +346,10 @@ export default function App() {
     if (!firebaseUser) return;
 
     const score = Number(risk.riskScore);
+    if (!Number.isFinite(score)) return;
 
     let nextMode = getRiskMode(score);
+    if (!nextMode) return;
 
     // Hysteresis to reduce rapid mode switching.
     if (monitoringMode === "CRITICAL" && score > 70) {
@@ -401,9 +418,17 @@ export default function App() {
 
     const score = Number(risk.riskScore);
 
-    if (!Number.isFinite(score)) return;
+    if (!Number.isFinite(score) || score < 0 || score > 100) return;
+
+    // Shipment changes always establish a fresh baseline.
+    if (previousRiskShipment.current !== shipment.shipmentId) {
+      previousRiskShipment.current = shipment.shipmentId;
+      previousRiskMode.current = null;
+      lastLoggedAlertSignature.current = "";
+    }
 
     const currentMode = getRiskMode(score);
+    if (!currentMode) return;
 
     // First reading establishes the baseline.
     if (previousRiskMode.current === null) {
@@ -776,7 +801,14 @@ export default function App() {
       : null,
   ].filter(Boolean);
 
-  const alertSignature = alerts.join("|");
+  // Use condition keys rather than changing sensor values so one ongoing
+  // condition creates one alert, not a new alert for every 30-second sample.
+  const alertSignature = [
+    alertTemperature > profile.temperature.max ? "TEMP_HIGH" : null,
+    alertHumidity < profile.humidity.min ? "HUMIDITY_LOW" : null,
+    alertShockCount > 0 ? "SHOCK_DETECTED" : null,
+    risk.riskScore >= 75 ? "CRITICAL_RISK" : null,
+  ].filter(Boolean).join("|");
 
   // ==========================================
   // AUTOMATIC ALERT LOGGING
@@ -870,11 +902,20 @@ export default function App() {
           when shipment risk levels change or sensor alerts occur.
         </p>
 
+        <p>
+          Notification permission: <strong>{notificationPermission}</strong>
+        </p>
+
         <button
           type="button"
           onClick={enableNotifications}
+          disabled={notificationPermission === "unsupported"}
         >
-          Enable Notifications
+          {notificationPermission === "granted"
+            ? "Notifications Enabled"
+            : notificationPermission === "denied"
+            ? "Notifications Blocked – Check Site Settings"
+            : "Enable Notifications"}
         </button>
       </section>
 
