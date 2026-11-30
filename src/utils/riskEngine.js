@@ -1,5 +1,5 @@
 
-import { produceProfiles } from "../data/produceprofiles";
+import { produceProfiles } from "../data/produceprofiles.js";
 
 // ==========================================
 // FRESHTRACKER - DYNAMIC RISK ENGINE
