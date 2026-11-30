@@ -96,12 +96,12 @@ export default function App() {
 
   // Sensor readings
   const [firebaseReadings, setFirebaseReadings] = useState([]);
-  const [readingLoading, setReadingLoading] = useState(true);
+  const [loadedReadingKey, setLoadedReadingKey] = useState(null);
   const [latestHardwareReading, setLatestHardwareReading] = useState(null);
 
   // Shipment events
   const [shipmentEvents, setShipmentEvents] = useState([]);
-  const [eventLoading, setEventLoading] = useState(true);
+  const [loadedEventKey, setLoadedEventKey] = useState(null);
 
   // Distance intelligence
   const [distanceTravelledKm, setDistanceTravelledKm] = useState(0);
@@ -170,19 +170,19 @@ export default function App() {
     }
 
     let isActive = true;
-    setReadingLoading(true);
+    const subscriptionKey = `${firebaseUser.uid}:${shipment.shipmentId}`;
 
     const unsubscribe = subscribeToShipmentReadings(
       shipment.shipmentId,
       (readings) => {
         if (!isActive) return;
         setFirebaseReadings(readings);
-        setReadingLoading(false);
+        setLoadedReadingKey(subscriptionKey);
       },
       (error) => {
         if (!isActive) return;
         console.error("Firebase shipment-history listener:", error);
-        setReadingLoading(false);
+        setLoadedReadingKey(subscriptionKey);
       }
     );
 
@@ -231,8 +231,7 @@ export default function App() {
     }
 
     let isActive = true;
-
-    setEventLoading(true);
+    const subscriptionKey = `${firebaseUser.uid}:${shipment.shipmentId}`;
 
     const unsubscribe = subscribeToShipmentEvents(
       shipment.shipmentId,
@@ -240,13 +239,13 @@ export default function App() {
         if (!isActive) return;
 
         setShipmentEvents(events);
-        setEventLoading(false);
+        setLoadedEventKey(subscriptionKey);
       },
       (error) => {
         if (!isActive) return;
 
         console.error("Firebase event listener:", error);
-        setEventLoading(false);
+        setLoadedEventKey(subscriptionKey);
       }
     );
 
@@ -292,8 +291,23 @@ export default function App() {
   // LIVE HARDWARE VALUES
   // ==========================================
 
-  const visibleFirebaseReadings = firebaseUser ? firebaseReadings : [];
-  const visibleShipmentEvents = firebaseUser ? shipmentEvents : [];
+  const currentFirebaseKey =
+    firebaseUser && shipment.shipmentId
+      ? `${firebaseUser.uid}:${shipment.shipmentId}`
+      : null;
+  const readingLoading =
+    Boolean(currentFirebaseKey) && loadedReadingKey !== currentFirebaseKey;
+  const eventLoading =
+    Boolean(currentFirebaseKey) && loadedEventKey !== currentFirebaseKey;
+
+  const visibleFirebaseReadings =
+    currentFirebaseKey && loadedReadingKey === currentFirebaseKey
+      ? firebaseReadings
+      : [];
+  const visibleShipmentEvents =
+    currentFirebaseKey && loadedEventKey === currentFirebaseKey
+      ? shipmentEvents
+      : [];
 
   const hardware = firebaseUser ? latestHardwareReading : null;
 
