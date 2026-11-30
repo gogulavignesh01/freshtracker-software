@@ -1540,3 +1540,102 @@ button {
     gap: 8px;
   }
 }
+
+
+/* ==========================================
+   17. OPERATIONS CENTER · STAGES 6–10
+========================================== */
+.operations-center {
+  margin-top: 25px;
+}
+.operations-center > h3 {
+  margin-top: 0;
+  color: var(--green-900);
+  font-family: 'Manrope', sans-serif;
+}
+.operations-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 12px;
+  margin: 18px 0;
+}
+.operations-section {
+  margin-top: 25px;
+  padding-top: 20px;
+  border-top: 1px solid var(--border);
+}
+.operations-section h4 {
+  margin: 0 0 10px;
+  color: var(--green-800);
+  font-size: 16px;
+}
+.operations-form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 14px;
+  margin: 16px 0;
+}
+.operations-form-grid label {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  color: #526158;
+  font-size: 12px;
+  font-weight: 700;
+}
+.operations-form-grid input,
+.operations-form-grid select {
+  width: 100%;
+  min-height: 42px;
+  padding: 9px 11px;
+  color: var(--text-primary);
+  background: #fff;
+  border: 1px solid #dce5dd;
+  border-radius: 8px;
+}
+.operations-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 12px 0;
+}
+.operations-actions button {
+  min-height: 40px;
+  padding: 9px 15px;
+  color: #fff;
+  background: var(--green-700);
+  border: 0;
+  border-radius: 8px;
+  font-weight: 700;
+}
+.operations-actions button:disabled {
+  cursor: not-allowed;
+  opacity: .55;
+}
+.operations-note {
+  color: var(--text-secondary);
+  font-size: 11px;
+  line-height: 1.65;
+}
+.operations-health-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 9px;
+  margin: 14px 0;
+}
+.operations-health-list span {
+  padding: 8px 10px;
+  color: var(--text-primary);
+  background: var(--green-50);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 11px;
+}
+@media (max-width: 650px) {
+  .operations-form-grid {
+    grid-template-columns: 1fr;
+  }
+  .operations-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
