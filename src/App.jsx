@@ -30,6 +30,7 @@ import SensorCard from "./components/SensorCard";
 import FreshnessGauge from "./components/FreshnessGauge";
 import RiskBreakdown from "./components/RiskBreakdown";
 import RiskValidationReport from "./components/RiskValidationReport";
+import ShipmentAnalytics from "./components/ShipmentAnalytics";
 
 import { testFirebaseConnection } from "./firebaseTest";
 
@@ -2459,6 +2460,16 @@ export default function App() {
           )}
 
         </section>
+
+        {/* STAGE 5: SHIPMENT ANALYTICS & REPORTS */}
+        <ShipmentAnalytics
+          shipment={shipment}
+          readings={visibleFirebaseReadings}
+          events={visibleShipmentEvents}
+          status={visibleShipmentStatus}
+          isLoggedIn={Boolean(firebaseUser)}
+          loading={readingLoading || eventLoading}
+        />
 
         {/* FOOTER */}
 
