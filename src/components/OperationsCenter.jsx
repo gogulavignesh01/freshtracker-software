@@ -131,7 +131,7 @@ export default function OperationsCenter({ shipment, status = "In Transit", onSe
       console.error("Route configuration subscription:", error);
       setRouteConfigLoaded(true);
     });
-  }, [firebaseUser, shipment?.shipmentId]);
+  }, [firebaseUser, shipment?.shipmentId, shipment?.origin, shipment?.destination]);
 
   useEffect(() => {
     if (!firebaseUser || !shipment?.shipmentId) return undefined;
