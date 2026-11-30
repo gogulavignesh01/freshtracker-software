@@ -7,6 +7,7 @@ import {
 } from "firebase/database";
 
 import { database } from "./firebase";
+import { DEVICE_ID, DEVICE_PATHS, MONITORING_MODES } from "./config/device";
 
 // ==========================================
 // VALIDATION
@@ -27,31 +28,89 @@ function validateShipmentId(shipmentId) {
 // ==========================================
 
 export async function writeMonitoringCommand(
-  shipmentId,
   monitoringIntervalMs,
   mode
 ) {
-  validateShipmentId(shipmentId);
+  const normalizedMode = String(mode || "").toUpperCase();
+  const expectedInterval = MONITORING_MODES[normalizedMode];
+  const interval = Number(monitoringIntervalMs);
 
-  if (
-    !Number.isFinite(Number(monitoringIntervalMs)) ||
-    Number(monitoringIntervalMs) <= 0
-  ) {
-    throw new Error("Invalid monitoring interval.");
+  if (!expectedInterval || interval !== expectedInterval) {
+    throw new Error("Monitoring mode and interval do not match a supported profile.");
   }
 
   const commandRef = ref(
     database,
-    `deviceControl/${shipmentId}/monitoring`
+    DEVICE_PATHS.monitoring
   );
 
   await set(commandRef, {
-    monitoringIntervalMs: Number(monitoringIntervalMs),
-    mode: String(mode),
+    deviceId: DEVICE_ID,
+    commandVersion: 1,
+    monitoringIntervalMs: interval,
+    mode: normalizedMode,
     updatedAt: Date.now(),
   });
 
   return true;
+}
+
+// ==========================================
+// DEVICE-LEVEL LIVE SENSOR STREAM
+// ==========================================
+
+export function subscribeToLatestDeviceReading(
+  callback,
+  onError = console.error
+) {
+  if (typeof callback !== "function") {
+    throw new Error("A device-reading callback is required.");
+  }
+
+  return onValue(
+    ref(database, DEVICE_PATHS.latest),
+    (snapshot) => {
+      const value = snapshot.val();
+      callback(
+        value && typeof value === "object"
+          ? { ...value, deviceId: value.deviceId || DEVICE_ID }
+          : null
+      );
+    },
+    (error) => {
+      console.error("Latest device reading subscription failed:", error);
+      onError(error);
+    }
+  );
+}
+
+export function subscribeToDeviceReadings(
+  callback,
+  onError = console.error
+) {
+  if (typeof callback !== "function") {
+    throw new Error("A device-readings callback is required.");
+  }
+
+  return onValue(
+    ref(database, DEVICE_PATHS.sensorReadings),
+    (snapshot) => {
+      const data = snapshot.val() || {};
+      const readings = Object.entries(data)
+        .filter(([, reading]) => reading && typeof reading === "object")
+        .map(([id, reading]) => ({
+          ...reading,
+          id,
+          deviceId: reading.deviceId || DEVICE_ID,
+        }))
+        .sort((a, b) => Number(b.timestamp || 0) - Number(a.timestamp || 0));
+      callback(readings);
+    },
+    (error) => {
+      console.error("Device readings subscription failed:", error);
+      onError(error);
+    }
+  );
 }
 
 // ==========================================

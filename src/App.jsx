@@ -6,9 +6,12 @@ import {
   logShipmentAlert,
   uploadShipmentData,
   subscribeToShipmentReadings,
+  subscribeToLatestDeviceReading,
   subscribeToShipmentEvents,
   writeMonitoringCommand,
 } from "./firebaseService";
+
+import { DEVICE_ID } from "./config/device";
 
 import FirebaseLogin from "./FirebaseLogin";
 
@@ -143,60 +146,30 @@ export default function App() {
   }, []);
 
   // ==========================================
-  // FIREBASE REAL-TIME SENSOR SUBSCRIPTION
+  // FIREBASE SHIPMENT HISTORY SUBSCRIPTION
+  // Shipment history follows the selected shipment.
   // ==========================================
 
   useEffect(() => {
     if (!firebaseUser || !shipment.shipmentId) {
       setFirebaseReadings([]);
-      setLatestHardwareReading(null);
       setReadingLoading(false);
       return;
     }
 
     let isActive = true;
-
     setReadingLoading(true);
 
     const unsubscribe = subscribeToShipmentReadings(
       shipment.shipmentId,
       (readings) => {
         if (!isActive) return;
-
-        const hardwareRecords = readings
-          .filter(
-            (reading) =>
-              reading.source === "ESP32 Hardware"
-          )
-          .sort((a, b) => {
-            const timeA = Number(a.timestamp ?? 0);
-            const timeB = Number(b.timestamp ?? 0);
-
-            if (timeA && timeB) return timeB - timeA;
-            if (timeA) return -1;
-            if (timeB) return 1;
-
-            return Number(b.deviceUptimeMs ?? 0) -
-              Number(a.deviceUptimeMs ?? 0);
-          });
-
-        const latest = hardwareRecords[0] || null;
-
         setFirebaseReadings(readings);
-        setLatestHardwareReading(latest);
         setReadingLoading(false);
-
-        console.log(
-          "FreshTracker hardware records:",
-          hardwareRecords.length
-        );
-
-        console.log("Latest ESP32 reading:", latest);
       },
       (error) => {
         if (!isActive) return;
-
-        console.error("Firebase sensor listener:", error);
+        console.error("Firebase shipment-history listener:", error);
         setReadingLoading(false);
       }
     );
@@ -206,6 +179,36 @@ export default function App() {
       unsubscribe();
     };
   }, [firebaseUser, shipment.shipmentId]);
+
+  // ==========================================
+  // PHYSICAL ESP32 DEVICE SUBSCRIPTION
+  // Independent of selected produce and shipment.
+  // ==========================================
+
+  useEffect(() => {
+    if (!firebaseUser) {
+      setLatestHardwareReading(null);
+      return;
+    }
+
+    let isActive = true;
+
+    const unsubscribe = subscribeToLatestDeviceReading(
+      (reading) => {
+        if (!isActive) return;
+        setLatestHardwareReading(reading);
+      },
+      (error) => {
+        if (!isActive) return;
+        console.error(`ESP32 (${DEVICE_ID}) listener failed:`, error);
+      }
+    );
+
+    return () => {
+      isActive = false;
+      unsubscribe();
+    };
+  }, [firebaseUser]);
 
   // ==========================================
   // FIREBASE SHIPMENT EVENT SUBSCRIPTION
@@ -271,7 +274,6 @@ export default function App() {
     setDistanceTravelledKm(0);
     setConfirmedSpoiled(false);
 
-    setLatestHardwareReading(null);
     setFirebaseReadings([]);
     setShipmentEvents([]);
   };
@@ -326,7 +328,7 @@ export default function App() {
   // ==========================================
 
   useEffect(() => {
-    if (!firebaseUser || !shipment.shipmentId) return;
+    if (!firebaseUser) return;
 
     const score = Number(risk.riskScore);
 
@@ -361,14 +363,13 @@ export default function App() {
     let cancelled = false;
 
     console.log("Sending adaptive monitoring command:", {
-      shipmentId: shipment.shipmentId,
+      deviceId: DEVICE_ID,
       riskScore: score,
       mode: nextMode,
       interval: intervals[nextMode],
     });
 
     writeMonitoringCommand(
-      shipment.shipmentId,
       intervals[nextMode],
       nextMode
     )
@@ -389,7 +390,6 @@ export default function App() {
     risk.riskScore,
     monitoringMode,
     firebaseUser,
-    shipment.shipmentId,
   ]);
 
   // ==========================================
@@ -807,6 +807,7 @@ export default function App() {
     logShipmentAlert(
       shipment.shipmentId,
       alerts.join(" "),
+      "WARNING",
       metadata
     ).catch((error) => {
       console.error("Automatic alert logging failed:", error);
@@ -904,21 +905,13 @@ export default function App() {
         <section className="control-panel">
           <h3>Hardware Debug Information</h3>
 
-          <p>Firebase records: {firebaseReadings.length}</p>
+          <p>Selected shipment history records: {firebaseReadings.length}</p>
+
+          <p>Physical device ID: {DEVICE_ID}</p>
 
           <p>
-            Matching hardware records:{" "}
-            {
-              firebaseReadings.filter(
-                (reading) =>
-                  reading.source === "ESP32 Hardware"
-              ).length
-            }
-          </p>
-
-          <p>
-            Latest hardware reading:{" "}
-            {latestHardwareReading ? "FOUND" : "NULL"}
+            Latest device reading:{" "}
+            {latestHardwareReading ? "FOUND" : "WAITING"}
           </p>
 
           <pre
