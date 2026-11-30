@@ -207,6 +207,56 @@ export async function logShipmentAlert(
 }
 
 // ==========================================
+// SHIPMENT LIFECYCLE STATUS
+// ==========================================
+
+export function subscribeToShipmentStatus(
+  shipmentId,
+  callback,
+  onError = console.error
+) {
+  validateShipmentId(shipmentId);
+
+  return onValue(
+    ref(database, `shipments/${shipmentId}/status`),
+    (snapshot) => {
+      const statusRecord = snapshot.val();
+      callback(
+        statusRecord && typeof statusRecord === "object"
+          ? statusRecord
+          : { status: "In Transit" }
+      );
+    },
+    (error) => {
+      console.error("Shipment status subscription failed:", error);
+      onError(error);
+    }
+  );
+}
+
+export async function updateShipmentStatus(
+  shipmentId,
+  status,
+  updatedBy = "dashboard"
+) {
+  validateShipmentId(shipmentId);
+
+  const allowedStatuses = ["In Transit", "Delayed", "Delivered"];
+  if (!allowedStatuses.includes(status)) {
+    throw new Error("Unsupported shipment status.");
+  }
+
+  await set(ref(database, `shipments/${shipmentId}/status`), {
+    shipmentId,
+    status,
+    updatedBy,
+    updatedAt: Date.now(),
+  });
+
+  return true;
+}
+
+// ==========================================
 // SUBSCRIBE TO SHIPMENT EVENTS
 // ==========================================
 
