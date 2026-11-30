@@ -811,7 +811,8 @@ export default function App() {
   const handleShipmentStatusChange = async (nextStatus) => {
     const allowedStatuses = ["In Transit", "Delayed", "Delivered"];
 
-    if (!allowedStatuses.includes(nextStatus) || !firebaseUser || !canManageOperations) {\n      setShipmentStatusMessage("An operator or admin role is required to change shipment status.");
+    if (!allowedStatuses.includes(nextStatus) || !firebaseUser || !canManageOperations) {
+      setShipmentStatusMessage("An operator or admin role is required to change shipment status.");
       return;
     }
 
