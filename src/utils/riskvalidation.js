@@ -7,9 +7,6 @@ import { calculateProduceRisk } from "./riskEngine";
 // 6 produce types × 4 test scenarios
 // ==========================================
 
-const clamp = (value, min = 0, max = 100) =>
-  Math.max(min, Math.min(max, value));
-
 function createTestInput(produce, scenario) {
   const profile = produceProfiles[produce];
 
