@@ -114,7 +114,7 @@ unsigned long lastFirebaseCommandPoll = 0;
 unsigned long lastDiagnosticsUpload = 0;
 unsigned long lastNtpSyncAttempt = 0;
 unsigned long firebaseTokenLifetimeMs = 3300000UL;
-bool firstSensorUploadPending = true;
+bool sensorUploadPending = true;
 String monitoringMode = "SAFE";
 
 float temperature = NAN;
@@ -677,7 +677,7 @@ bool uploadSensorData() {
   const bool historyOk = firebaseRequest("POST", DEVICE_READINGS_PATH, payload);
 
   if (latestOk && historyOk) {
-    firstSensorUploadPending = false;
+    sensorUploadPending = false;
     shockDetected = false; // clear the latched event only after both writes succeed
     Serial.println("Device latest snapshot and history record uploaded.");
     return true;
@@ -718,7 +718,7 @@ bool pollMonitoringCommand() {
   if (requestedMode != monitoringMode || requestedInterval != monitoringIntervalMs) {
     monitoringMode = requestedMode;
     monitoringIntervalMs = requestedInterval;
-    firstSensorUploadPending = true;
+    sensorUploadPending = true;
     lastFirebaseUpload = millis() - UPLOAD_RETRY_INTERVAL;
     Serial.print("Monitoring command applied: ");
     Serial.print(monitoringMode);
@@ -1035,14 +1035,18 @@ void loop() {
       }
     }
 
-    const bool retryingFirstUpload =
-      firstSensorUploadPending &&
-      now - lastFirebaseUpload >= UPLOAD_RETRY_INTERVAL;
     const bool regularUploadDue =
-      !firstSensorUploadPending &&
+      !sensorUploadPending &&
       now - lastFirebaseUpload >= monitoringIntervalMs;
 
-    if (retryingFirstUpload || regularUploadDue) {
+    // Once a scheduled upload is due, keep it pending until both writes succeed.
+    // Failed attempts then retry at the shorter retry interval.
+    if (regularUploadDue) {
+      sensorUploadPending = true;
+    }
+
+    if (sensorUploadPending &&
+        now - lastFirebaseUpload >= UPLOAD_RETRY_INTERVAL) {
       lastFirebaseUpload = now;
       uploadSensorData();
     }
