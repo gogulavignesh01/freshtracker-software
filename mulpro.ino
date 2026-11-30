@@ -10,6 +10,7 @@
 #include <WiFiClientSecure.h>
 #include <HTTPClient.h>
 #include <ArduinoJson.h>
+#include <time.h>
 
 // ==========================================
 // FRESHTRACKER - UNIFIED SENSOR + FIREBASE
@@ -61,17 +62,28 @@ const char* FIREBASE_PASSWORD =
 const char* FIREBASE_DATABASE_URL =
   "https://freshtracker-acfef-default-rtdb.asia-southeast1.firebasedatabase.app";
 
-const char* SHIPMENT_ID = "OKRA-2026-001";
+// Permanent physical-device identity. Shipment association is dashboard-side.
+static const char* DEVICE_ID = "FRESHTRACKER-ESP32-01";
+static const char* FIRMWARE_VERSION = "2.0.0";
+static const char* DEVICE_LATEST_PATH = "/devices/FRESHTRACKER-ESP32-01/latest";
+static const char* DEVICE_READINGS_PATH = "/devices/FRESHTRACKER-ESP32-01/sensorReadings";
+static const char* DEVICE_DIAGNOSTICS_PATH = "/devices/FRESHTRACKER-ESP32-01/diagnostics";
+static const char* DEVICE_MONITORING_PATH = "/deviceControl/FRESHTRACKER-ESP32-01/monitoring";
 
 // ==========================================
 // TIMING CONFIGURATION
 // ==========================================
 
-const unsigned long SENSOR_INTERVAL = 2000;
-const unsigned long MPU_INTERVAL = 20;
-const unsigned long FIREBASE_INTERVAL = 10000;
-const unsigned long TOKEN_REFRESH_INTERVAL = 3000000;
-const unsigned long WIFI_RETRY_INTERVAL = 10000;
+const unsigned long SENSOR_INTERVAL = 2000UL;
+const unsigned long MPU_INTERVAL = 20UL;
+const unsigned long DEFAULT_MONITORING_INTERVAL = 900000UL; // SAFE: 15 min
+const unsigned long COMMAND_POLL_INTERVAL = 5000UL;
+const unsigned long DIAGNOSTICS_INTERVAL = 60000UL;
+const unsigned long UPLOAD_RETRY_INTERVAL = 15000UL;
+const unsigned long WIFI_RETRY_INTERVAL = 10000UL;
+const unsigned long NTP_RETRY_INTERVAL = 30000UL;
+const unsigned long TOKEN_REFRESH_MARGIN_MS = 120000UL;
+const unsigned long MQ_OPERATIONAL_WARMUP_MS = 300000UL; // 5 min after boot
 
 // ==========================================
 // SENSOR OBJECTS
@@ -91,7 +103,19 @@ HX711 scale;
 // ==========================================
 
 bool mpuOK = false;
+bool mpuReadingValid = false;
 bool shockDetected = false;
+bool mq135Sampled = false;
+bool mq3Sampled = false;
+
+unsigned long sensorStartupMillis = 0;
+unsigned long monitoringIntervalMs = DEFAULT_MONITORING_INTERVAL;
+unsigned long lastFirebaseCommandPoll = 0;
+unsigned long lastDiagnosticsUpload = 0;
+unsigned long lastNtpSyncAttempt = 0;
+unsigned long firebaseTokenLifetimeMs = 3300000UL;
+bool firstSensorUploadPending = true;
+String monitoringMode = "SAFE";
 
 float temperature = NAN;
 float humidity = NAN;
@@ -124,6 +148,110 @@ String firebaseToken = "";
 // ==========================================
 
 const float SHOCK_THRESHOLD = 3.0;
+
+// ==========================================
+// CLOCK / TLS / FIREBASE HELPERS
+// ==========================================
+
+bool isClockSynchronized() {
+  return time(nullptr) >= 1700000000;
+}
+
+unsigned long long currentEpochMillis() {
+  const time_t now = time(nullptr);
+  if (now < 1700000000) return 0ULL;
+  return static_cast<unsigned long long>(now) * 1000ULL;
+}
+
+bool synchronizeClock() {
+  if (WiFi.status() != WL_CONNECTED) return false;
+  lastNtpSyncAttempt = millis();
+  configTime(0, 0, "pool.ntp.org", "time.google.com", "time.cloudflare.com");
+  Serial.println("Synchronizing device clock with NTP (UTC)...");
+
+  const unsigned long startedAt = millis();
+  while (!isClockSynchronized() && millis() - startedAt < 12000UL) {
+    updateGPS();
+    updateShockMonitor();
+    delay(100);
+  }
+
+  if (!isClockSynchronized()) {
+    Serial.println("NTP sync pending; Firebase TLS/auth will retry.");
+    return false;
+  }
+
+  Serial.print("UTC epoch synchronized: ");
+  Serial.println(static_cast<unsigned long>(time(nullptr)));
+  return true;
+}
+
+// Requires an Arduino-ESP32 core with the built-in CA bundle API.
+void configureFirebaseTls(WiFiClientSecure& client) {
+  client.useBuiltinCACertBundle();
+}
+
+bool firebaseRequest(
+  const char* method,
+  const char* path,
+  const String& payload,
+  String* responseBody = nullptr
+) {
+  if (firebaseToken.length() == 0 || WiFi.status() != WL_CONNECTED) return false;
+
+  WiFiClientSecure client;
+  configureFirebaseTls(client);
+  HTTPClient https;
+
+  const String url = String(FIREBASE_DATABASE_URL) +
+    String(path) + ".json?auth=" + firebaseToken;
+
+  if (!https.begin(client, url)) {
+    Serial.println("Firebase REST initialization failed.");
+    return false;
+  }
+
+  https.setTimeout(12000);
+  https.addHeader("Content-Type", "application/json");
+
+  int httpCode = -1;
+  if (strcmp(method, "GET") == 0) httpCode = https.GET();
+  else if (strcmp(method, "PUT") == 0) httpCode = https.PUT(payload);
+  else if (strcmp(method, "POST") == 0) httpCode = https.POST(payload);
+  else {
+    https.end();
+    Serial.println("Unsupported Firebase REST method.");
+    return false;
+  }
+
+  const String response = (httpCode > 0) ? https.getString() : "";
+  if (responseBody != nullptr) *responseBody = response;
+  if (httpCode == 401 || httpCode == 403) firebaseToken = "";
+  https.end();
+
+  if (httpCode < 200 || httpCode >= 300) {
+    Serial.print("Firebase REST ");
+    Serial.print(method);
+    Serial.print(" failed, HTTP ");
+    Serial.println(httpCode);
+    if (response.length() > 0) Serial.println(response);
+    return false;
+  }
+  return true;
+}
+
+bool isSupportedMonitoringCommand(const String& mode, unsigned long intervalMs) {
+  if (mode == "SAFE") return intervalMs == 900000UL;
+  if (mode == "CAUTION") return intervalMs == 300000UL;
+  if (mode == "HIGH") return intervalMs == 60000UL;
+  if (mode == "CRITICAL") return intervalMs == 30000UL;
+  return false;
+}
+
+bool mqOperationalWarmupComplete() {
+  return sensorStartupMillis != 0 &&
+    millis() - sensorStartupMillis >= MQ_OPERATIONAL_WARMUP_MS;
+}
 
 // ==========================================
 // MPU6500 FUNCTIONS
@@ -235,9 +363,11 @@ void updateShockMonitor() {
   float ax, ay, az;
 
   if (!readAcceleration(ax, ay, az)) {
+    mpuReadingValid = false;
     return;
   }
 
+  mpuReadingValid = true;
   acceleration = sqrt(
     ax * ax + ay * ay + az * az
   );
@@ -301,6 +431,8 @@ void readSensors() {
 
   mq135Value = analogRead(MQ135_PIN);
   mq3Value = analogRead(MQ3_PIN);
+  mq135Sampled = true;
+  mq3Sampled = true;
 
   weightReady = scale.is_ready();
 
@@ -354,246 +486,315 @@ bool connectWiFi() {
 // ==========================================
 
 bool firebaseLogin() {
-
-  if (!connectWiFi()) {
+  if (!connectWiFi()) return false;
+  if (!isClockSynchronized() && !synchronizeClock()) {
+    Serial.println("Firebase login skipped: device clock is not synchronized.");
     return false;
   }
 
   WiFiClientSecure client;
-
-  // TEMPORARY TESTING ONLY.
-  // Replace with certificate verification
-  // before deployment.
-
-  client.setInsecure();
-
+  configureFirebaseTls(client);
   HTTPClient https;
 
-  String url =
-    "https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key="
-    + String(FIREBASE_API_KEY);
-
+  const String url =
+    "https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=" +
+    String(FIREBASE_API_KEY);
   if (!https.begin(client, url)) {
-    Serial.println("Firebase login connection failed");
+    Serial.println("Firebase Authentication connection failed.");
     return false;
   }
 
-  https.addHeader(
-    "Content-Type",
-    "application/json"
-  );
+  https.setTimeout(12000);
+  https.addHeader("Content-Type", "application/json");
 
-  DynamicJsonDocument requestDoc(512);
-
+  DynamicJsonDocument requestDoc(768);
   requestDoc["email"] = FIREBASE_EMAIL;
   requestDoc["password"] = FIREBASE_PASSWORD;
   requestDoc["returnSecureToken"] = true;
 
   String requestBody;
-
   serializeJson(requestDoc, requestBody);
-
-  int httpCode = https.POST(requestBody);
-
-  String response = https.getString();
+  const int httpCode = https.POST(requestBody);
+  const String response = (httpCode > 0) ? https.getString() : "";
 
   Serial.print("Firebase login HTTP: ");
   Serial.println(httpCode);
-
   if (httpCode != 200) {
-
-    Serial.println(response);
-
+    if (response.length() > 0) Serial.println(response);
     https.end();
-
     return false;
   }
 
-  DynamicJsonDocument responseDoc(2048);
-
-  DeserializationError error =
-    deserializeJson(responseDoc, response);
-
-  if (error) {
-
-    Serial.println("Token parsing failed");
-
+  DynamicJsonDocument responseDoc(3072);
+  const DeserializationError parseError = deserializeJson(responseDoc, response);
+  if (parseError) {
+    Serial.print("Firebase token response parse failed: ");
+    Serial.println(parseError.c_str());
     https.end();
-
     return false;
   }
 
-  firebaseToken =
-    responseDoc["idToken"].as<String>();
-
+  firebaseToken = responseDoc["idToken"].as<String>();
+  const String expiresInText = responseDoc["expiresIn"] | "3600";
+  const long expiresInSeconds = expiresInText.toInt();
   https.end();
 
   if (firebaseToken.length() == 0) {
+    Serial.println("Firebase did not return an ID token.");
     return false;
   }
 
+  const unsigned long lifetimeSeconds = expiresInSeconds > 0
+    ? static_cast<unsigned long>(expiresInSeconds) : 3600UL;
+  const unsigned long lifetimeMs = lifetimeSeconds * 1000UL;
+  firebaseTokenLifetimeMs = lifetimeMs > TOKEN_REFRESH_MARGIN_MS
+    ? lifetimeMs - TOKEN_REFRESH_MARGIN_MS : lifetimeMs;
+
   lastFirebaseLogin = millis();
-
-  Serial.println("Firebase authentication successful!");
-
+  Serial.println("Firebase authentication successful.");
   return true;
 }
 
-// ==========================================
 // FIREBASE TOKEN MANAGEMENT
 // ==========================================
 
 bool ensureFirebaseLogin() {
-
   if (firebaseToken.length() == 0 ||
-      millis() - lastFirebaseLogin >=
-      TOKEN_REFRESH_INTERVAL) {
-
+      millis() - lastFirebaseLogin >= firebaseTokenLifetimeMs) {
     firebaseToken = "";
-
     return firebaseLogin();
   }
-
   return true;
 }
 
-// ==========================================
 // FIREBASE SENSOR UPLOAD
 // ==========================================
 
 bool uploadSensorData() {
-
   if (!ensureFirebaseLogin()) {
-
-    Serial.println("Firebase authentication unavailable");
-
+    Serial.println("Sensor upload deferred: Firebase authentication unavailable.");
     return false;
   }
 
-  WiFiClientSecure client;
+  const bool temperatureValid = isfinite(temperature);
+  const bool humidityValid = isfinite(humidity);
+  const bool mpuValid = mpuOK && mpuReadingValid && isfinite(acceleration);
+  const bool gpsValid = gps.location.isValid() &&
+    gps.location.age() < 5000 &&
+    isfinite(gps.location.lat()) && isfinite(gps.location.lng());
+  const bool mqWarmupComplete = mqOperationalWarmupComplete();
+  const unsigned long long timestampMs = currentEpochMillis();
 
-  // TEMPORARY TESTING ONLY.
-  client.setInsecure();
-
-  HTTPClient https;
-
-  String url =
-    String(FIREBASE_DATABASE_URL) +
-    "/shipments/" +
-    String(SHIPMENT_ID) +
-    "/sensorReadings.json?auth=" +
-    firebaseToken;
-
-  if (!https.begin(client, url)) {
-
-    Serial.println("Database connection failed");
-
-    return false;
-  }
-
-  https.addHeader(
-    "Content-Type",
-    "application/json"
-  );
-
-  DynamicJsonDocument data(1024);
-
-  data["shipmentId"] = SHIPMENT_ID;
+  DynamicJsonDocument data(4096);
+  data["deviceId"] = DEVICE_ID;
   data["source"] = "ESP32 Hardware";
   data["device"] = "ESP32 WROOM-32";
+  data["firmwareVersion"] = FIRMWARE_VERSION;
   data["deviceUptimeMs"] = millis();
+  data["timestampValid"] = timestampMs > 0;
+  if (timestampMs > 0) data["timestamp"] = timestampMs;
+  else data["timestamp"] = nullptr;
 
-  // DHT11
-  if (isfinite(temperature)) {
-    data["temperature"] = temperature;
-  } else {
-    data["temperature"] = nullptr;
-  }
+  if (temperatureValid) data["temperature"] = temperature;
+  else data["temperature"] = nullptr;
+  if (humidityValid) data["humidity"] = humidity;
+  else data["humidity"] = nullptr;
 
-  if (isfinite(humidity)) {
-    data["humidity"] = humidity;
-  } else {
-    data["humidity"] = nullptr;
-  }
+  // MQ readings stay raw ADC counts, never converted to ppm.
+  data["mq135ADC"] = mq135Sampled ? mq135Value : 0;
+  data["mq3ADC"] = mq3Sampled ? mq3Value : 0;
+  data["mq135WarmedUp"] = mq135Sampled && mqWarmupComplete;
+  data["mq3WarmedUp"] = mq3Sampled && mqWarmupComplete;
+  data["mq135Valid"] = mq135Sampled && mqWarmupComplete;
+  data["mq3Valid"] = mq3Sampled && mqWarmupComplete;
 
-  // GAS SENSORS
-  data["mq135ADC"] = mq135Value;
-  data["mq3ADC"] = mq3Value;
-
-  // MPU6500
-  if (mpuOK && isfinite(acceleration)) {
-
+  if (mpuValid) {
     data["acceleration"] = acceleration;
     data["dynamicAcceleration"] = dynamicAcceleration;
-
   } else {
-
     data["acceleration"] = nullptr;
     data["dynamicAcceleration"] = nullptr;
   }
-
+  data["mpu6500Valid"] = mpuValid;
   data["shockCount"] = shockCount;
   data["shockDetected"] = shockDetected;
 
-  // GPS
-  bool gpsValid =
-    gps.location.isValid() &&
-    gps.location.age() < 5000;
-
   data["gpsValid"] = gpsValid;
-
   if (gpsValid) {
-
     data["latitude"] = gps.location.lat();
     data["longitude"] = gps.location.lng();
-
-    data["satellites"] = gps.satellites.value();
-
   } else {
-
     data["latitude"] = nullptr;
     data["longitude"] = nullptr;
   }
+  data["satellites"] = gps.satellites.isValid() ? gps.satellites.value() : 0;
 
-  // HX711 - NOT CALIBRATED YET
-  data["weightRaw"] = weightReady ? rawWeight : 0;
-
+  // HX711 remains raw-only until calibration is independently verified.
+  if (weightReady) data["weightRaw"] = rawWeight;
+  else data["weightRaw"] = nullptr;
   data["weightReady"] = weightReady;
-
   data["weightCalibrated"] = false;
 
-  String payload;
+  JsonObject sensors = data.createNestedObject("sensors");
+  JsonObject dhtHealth = sensors.createNestedObject("dht11");
+  dhtHealth["valid"] = temperatureValid && humidityValid;
+  dhtHealth["temperatureValid"] = temperatureValid;
+  dhtHealth["humidityValid"] = humidityValid;
 
+  JsonObject mq135Health = sensors.createNestedObject("mq135");
+  mq135Health["sampled"] = mq135Sampled;
+  mq135Health["warmedUp"] = mq135Sampled && mqWarmupComplete;
+  mq135Health["valid"] = mq135Sampled && mqWarmupComplete;
+  mq135Health["unit"] = "raw_adc";
+  mq135Health["rawADC"] = mq135Sampled ? mq135Value : 0;
+
+  JsonObject mq3Health = sensors.createNestedObject("mq3");
+  mq3Health["sampled"] = mq3Sampled;
+  mq3Health["warmedUp"] = mq3Sampled && mqWarmupComplete;
+  mq3Health["valid"] = mq3Sampled && mqWarmupComplete;
+  mq3Health["unit"] = "raw_adc";
+  mq3Health["rawADC"] = mq3Sampled ? mq3Value : 0;
+
+  JsonObject mpuHealth = sensors.createNestedObject("mpu6500");
+  mpuHealth["initialized"] = mpuOK;
+  mpuHealth["valid"] = mpuValid;
+
+  JsonObject weightHealth = sensors.createNestedObject("hx711");
+  weightHealth["ready"] = weightReady;
+  weightHealth["valid"] = weightReady;
+  weightHealth["calibrated"] = false;
+  weightHealth["unit"] = "raw_counts";
+
+  JsonObject gpsHealth = sensors.createNestedObject("gps");
+  gpsHealth["valid"] = gpsValid;
+  gpsHealth["satellites"] = gps.satellites.isValid() ? gps.satellites.value() : 0;
+
+  String payload;
   serializeJson(data, payload);
 
-  int httpCode = https.POST(payload);
+  // latest is overwritten; sensorReadings appends a new history record.
+  const bool latestOk = firebaseRequest("PUT", DEVICE_LATEST_PATH, payload);
+  const bool historyOk = firebaseRequest("POST", DEVICE_READINGS_PATH, payload);
 
-  Serial.print("Firebase upload HTTP code: ");
-  Serial.println(httpCode);
-
-  String response = https.getString();
-
-  if (httpCode == 200) {
-
-    Serial.println("SUCCESS: Sensor data uploaded!");
-
-    Serial.println(response);
-
-    https.end();
-
+  if (latestOk && historyOk) {
+    firstSensorUploadPending = false;
+    shockDetected = false; // clear the latched event only after both writes succeed
+    Serial.println("Device latest snapshot and history record uploaded.");
     return true;
   }
 
-  Serial.println("Firebase upload failed!");
-
-  Serial.println(response);
-
-  https.end();
-
+  Serial.println("Device upload incomplete; firmware will retry.");
   return false;
 }
 
 // ==========================================
+// DEVICE MONITORING COMMAND POLLING
+// ==========================================
+
+bool pollMonitoringCommand() {
+  if (!ensureFirebaseLogin()) return false;
+
+  String response;
+  if (!firebaseRequest("GET", DEVICE_MONITORING_PATH, "", &response)) return false;
+
+  DynamicJsonDocument commandDoc(1024);
+  const DeserializationError parseError = deserializeJson(commandDoc, response);
+  if (parseError) {
+    Serial.print("Monitoring command JSON parse failed: ");
+    Serial.println(parseError.c_str());
+    return false;
+  }
+
+  JsonObjectConst command = commandDoc.as<JsonObjectConst>();
+  if (command.isNull()) return true;
+
+  const String requestedMode = String(command["mode"] | "");
+  const unsigned long requestedInterval = command["monitoringIntervalMs"] | 0UL;
+  if (!isSupportedMonitoringCommand(requestedMode, requestedInterval)) {
+    Serial.println("Ignored invalid device monitoring command.");
+    return false;
+  }
+
+  if (requestedMode != monitoringMode || requestedInterval != monitoringIntervalMs) {
+    monitoringMode = requestedMode;
+    monitoringIntervalMs = requestedInterval;
+    firstSensorUploadPending = true;
+    lastFirebaseUpload = millis() - UPLOAD_RETRY_INTERVAL;
+    Serial.print("Monitoring command applied: ");
+    Serial.print(monitoringMode);
+    Serial.print(" / ");
+    Serial.print(monitoringIntervalMs);
+    Serial.println(" ms");
+  }
+  return true;
+}
+
+// ==========================================
+// DEVICE DIAGNOSTICS / HEARTBEAT
+// ==========================================
+
+bool uploadDeviceDiagnostics() {
+  if (!ensureFirebaseLogin()) return false;
+
+  const unsigned long long timestampMs = currentEpochMillis();
+  const bool temperatureValid = isfinite(temperature);
+  const bool humidityValid = isfinite(humidity);
+  const bool gpsValid = gps.location.isValid() && gps.location.age() < 5000;
+
+  DynamicJsonDocument diagnostics(2048);
+  diagnostics["deviceId"] = DEVICE_ID;
+  diagnostics["device"] = "ESP32 WROOM-32";
+  diagnostics["firmwareVersion"] = FIRMWARE_VERSION;
+  diagnostics["status"] = "ONLINE";
+  diagnostics["online"] = true;
+  diagnostics["deviceUptimeMs"] = millis();
+  diagnostics["wifiConnected"] = WiFi.status() == WL_CONNECTED;
+  diagnostics["wifiRssi"] = WiFi.RSSI();
+  diagnostics["ipAddress"] = WiFi.localIP().toString();
+  diagnostics["monitoringMode"] = monitoringMode;
+  diagnostics["monitoringIntervalMs"] = monitoringIntervalMs;
+  diagnostics["timestampValid"] = timestampMs > 0;
+  if (timestampMs > 0) {
+    diagnostics["timestamp"] = timestampMs;
+    diagnostics["lastSeen"] = timestampMs;
+  } else {
+    diagnostics["timestamp"] = nullptr;
+    diagnostics["lastSeen"] = nullptr;
+  }
+
+  JsonObject sensors = diagnostics.createNestedObject("sensors");
+  JsonObject dhtHealth = sensors.createNestedObject("dht11");
+  dhtHealth["valid"] = temperatureValid && humidityValid;
+  dhtHealth["temperatureValid"] = temperatureValid;
+  dhtHealth["humidityValid"] = humidityValid;
+
+  JsonObject mq135Health = sensors.createNestedObject("mq135");
+  mq135Health["sampled"] = mq135Sampled;
+  mq135Health["warmedUp"] = mq135Sampled && mqOperationalWarmupComplete();
+  mq135Health["valid"] = mq135Sampled && mqOperationalWarmupComplete();
+
+  JsonObject mq3Health = sensors.createNestedObject("mq3");
+  mq3Health["sampled"] = mq3Sampled;
+  mq3Health["warmedUp"] = mq3Sampled && mqOperationalWarmupComplete();
+  mq3Health["valid"] = mq3Sampled && mqOperationalWarmupComplete();
+
+  JsonObject mpuHealth = sensors.createNestedObject("mpu6500");
+  mpuHealth["initialized"] = mpuOK;
+  mpuHealth["valid"] = mpuOK && mpuReadingValid;
+
+  JsonObject weightHealth = sensors.createNestedObject("hx711");
+  weightHealth["ready"] = weightReady;
+  weightHealth["valid"] = weightReady;
+  weightHealth["calibrated"] = false;
+
+  JsonObject gpsHealth = sensors.createNestedObject("gps");
+  gpsHealth["valid"] = gpsValid;
+
+  String payload;
+  serializeJson(diagnostics, payload);
+  return firebaseRequest("PUT", DEVICE_DIAGNOSTICS_PATH, payload);
+}
+
 // SERIAL MONITOR OUTPUT
 // ==========================================
 
@@ -601,6 +802,15 @@ void printSensorData() {
 
   Serial.println();
   Serial.println("========== FRESHTRACKER ==========");
+  Serial.print("Device ID: ");
+  Serial.println(DEVICE_ID);
+  Serial.print("Monitoring: ");
+  Serial.print(monitoringMode);
+  Serial.print(" / ");
+  Serial.print(monitoringIntervalMs);
+  Serial.println(" ms");
+  Serial.print("Clock synchronized: ");
+  Serial.println(isClockSynchronized() ? "YES" : "NO");
 
   if (isfinite(temperature)) {
 
@@ -629,6 +839,9 @@ void printSensorData() {
 
   Serial.print("MQ3 ADC: ");
   Serial.println(mq3Value);
+  Serial.print("MQ operational warmup: ");
+  Serial.println(mqOperationalWarmupComplete() ? "COMPLETE" : "IN PROGRESS");
+  Serial.println("MQ readings are raw ADC counts, not ppm.");
 
   if (mpuOK) {
 
@@ -693,6 +906,7 @@ void setup() {
   Serial.begin(115200);
 
   delay(1000);
+  sensorStartupMillis = millis();
 
   pinMode(LED_PIN, OUTPUT);
   pinMode(BUZZER_PIN, OUTPUT);
@@ -764,14 +978,17 @@ void setup() {
 
   connectWiFi();
 
-  // Firebase authentication
+  // NTP is synchronized before certificate-validated HTTPS is used.
   if (WiFi.status() == WL_CONNECTED) {
+    synchronizeClock();
     firebaseLogin();
   }
 
   lastSensorRead = millis();
   lastPrint = millis();
-  lastFirebaseUpload = millis();
+  lastFirebaseUpload = millis() - UPLOAD_RETRY_INTERVAL;
+  lastFirebaseCommandPoll = millis() - COMMAND_POLL_INTERVAL;
+  lastDiagnosticsUpload = millis() - DIAGNOSTICS_INTERVAL;
 }
 
 // ==========================================
@@ -779,53 +996,55 @@ void setup() {
 // ==========================================
 
 void loop() {
-
-  // GPS continuous parsing
   updateGPS();
-
-  // MPU monitoring
   updateShockMonitor();
 
-  // Sensor readings every 2 seconds
-  if (millis() - lastSensorRead >= SENSOR_INTERVAL) {
+  const unsigned long now = millis();
 
-    lastSensorRead = millis();
-
+  if (now - lastSensorRead >= SENSOR_INTERVAL) {
+    lastSensorRead = now;
     readSensors();
   }
 
-  // Serial output
-  if (millis() - lastPrint >= SENSOR_INTERVAL) {
-
-    lastPrint = millis();
-
+  if (now - lastPrint >= SENSOR_INTERVAL) {
+    lastPrint = now;
     printSensorData();
-
-    // Cumulative shock count remains unchanged
-    shockDetected = false;
   }
 
-  // WiFi reconnection
   if (WiFi.status() != WL_CONNECTED &&
-      millis() - lastWiFiAttempt >= WIFI_RETRY_INTERVAL) {
-
-    lastWiFiAttempt = millis();
-
+      now - lastWiFiAttempt >= WIFI_RETRY_INTERVAL) {
+    lastWiFiAttempt = now;
     connectWiFi();
   }
 
-  // Firebase upload
-  if (millis() - lastFirebaseUpload >= FIREBASE_INTERVAL) {
+  if (WiFi.status() == WL_CONNECTED) {
+    if (!isClockSynchronized() &&
+        now - lastNtpSyncAttempt >= NTP_RETRY_INTERVAL) {
+      synchronizeClock();
+    }
 
-    lastFirebaseUpload = millis();
+    if (now - lastFirebaseCommandPoll >= COMMAND_POLL_INTERVAL) {
+      lastFirebaseCommandPoll = now;
+      pollMonitoringCommand();
+    }
 
-    if (WiFi.status() == WL_CONNECTED) {
+    if (now - lastDiagnosticsUpload >= DIAGNOSTICS_INTERVAL) {
+      lastDiagnosticsUpload = now;
+      if (!uploadDeviceDiagnostics()) {
+        Serial.println("Device diagnostics heartbeat upload failed.");
+      }
+    }
 
+    const bool retryingFirstUpload =
+      firstSensorUploadPending &&
+      now - lastFirebaseUpload >= UPLOAD_RETRY_INTERVAL;
+    const bool regularUploadDue =
+      !firstSensorUploadPending &&
+      now - lastFirebaseUpload >= monitoringIntervalMs;
+
+    if (retryingFirstUpload || regularUploadDue) {
+      lastFirebaseUpload = now;
       uploadSensorData();
-
-    } else {
-
-      Serial.println("Firebase upload skipped: WiFi offline");
     }
   }
 }
