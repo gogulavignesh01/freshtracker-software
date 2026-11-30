@@ -8,6 +8,8 @@ import {
   subscribeToShipmentReadings,
   subscribeToLatestDeviceReading,
   subscribeToShipmentEvents,
+  subscribeToShipmentStatus,
+  updateShipmentStatus,
   writeMonitoringCommand,
 } from "./firebaseService";
 
@@ -102,6 +104,10 @@ export default function App() {
   // Shipment events
   const [shipmentEvents, setShipmentEvents] = useState([]);
   const [loadedEventKey, setLoadedEventKey] = useState(null);
+  const [shipmentStatus, setShipmentStatus] = useState("In Transit");
+  const [loadedStatusKey, setLoadedStatusKey] = useState(null);
+  const [shipmentStatusMessage, setShipmentStatusMessage] = useState("");
+  const [updatingShipmentStatus, setUpdatingShipmentStatus] = useState(false);
 
   // Distance intelligence
   const [distanceTravelledKm, setDistanceTravelledKm] = useState(0);
@@ -256,6 +262,38 @@ export default function App() {
   }, [firebaseUser, shipment.shipmentId]);
 
   // ==========================================
+  // FIREBASE SHIPMENT STATUS SUBSCRIPTION
+  // ==========================================
+
+  useEffect(() => {
+    if (!firebaseUser || !shipment.shipmentId) {
+      return;
+    }
+
+    let isActive = true;
+    const subscriptionKey = `${firebaseUser.uid}:${shipment.shipmentId}`;
+
+    const unsubscribe = subscribeToShipmentStatus(
+      shipment.shipmentId,
+      (statusRecord) => {
+        if (!isActive) return;
+        setShipmentStatus(statusRecord?.status || "In Transit");
+        setLoadedStatusKey(subscriptionKey);
+      },
+      (error) => {
+        if (!isActive) return;
+        console.error("Firebase shipment-status listener:", error);
+        setLoadedStatusKey(subscriptionKey);
+      }
+    );
+
+    return () => {
+      isActive = false;
+      unsubscribe();
+    };
+  }, [firebaseUser, shipment.shipmentId]);
+
+  // ==========================================
   // PRODUCE SELECTION
   // ==========================================
 
@@ -299,6 +337,12 @@ export default function App() {
     Boolean(currentFirebaseKey) && loadedReadingKey !== currentFirebaseKey;
   const eventLoading =
     Boolean(currentFirebaseKey) && loadedEventKey !== currentFirebaseKey;
+  const statusLoading =
+    Boolean(currentFirebaseKey) && loadedStatusKey !== currentFirebaseKey;
+  const visibleShipmentStatus =
+    currentFirebaseKey && loadedStatusKey === currentFirebaseKey
+      ? shipmentStatus
+      : "In Transit";
 
   const visibleFirebaseReadings =
     currentFirebaseKey && loadedReadingKey === currentFirebaseKey
@@ -639,7 +683,7 @@ export default function App() {
 
       const shipmentData = {
         produce: selectedProduce,
-        shipmentStatus: "In Transit",
+        shipmentStatus: visibleShipmentStatus,
 
         shipmentDetails: {
           shipmentId: shipment.shipmentId,
@@ -730,6 +774,59 @@ export default function App() {
       );
     } finally {
       setUploadingShipment(false);
+    }
+  };
+
+  // ==========================================
+  // UPDATE SHIPMENT LIFECYCLE STATUS
+  // ==========================================
+
+  const handleShipmentStatusChange = async (nextStatus) => {
+    const allowedStatuses = ["In Transit", "Delayed", "Delivered"];
+
+    if (!allowedStatuses.includes(nextStatus) || !firebaseUser) {
+      return;
+    }
+
+    if (visibleShipmentStatus === "Delivered" && nextStatus !== "Delivered") {
+      setShipmentStatusMessage("A delivered shipment cannot be moved back to an earlier status.");
+      return;
+    }
+
+    if (nextStatus === visibleShipmentStatus) return;
+
+    const previousStatus = visibleShipmentStatus;
+
+    try {
+      setUpdatingShipmentStatus(true);
+      setShipmentStatusMessage("");
+
+      await updateShipmentStatus(
+        shipment.shipmentId,
+        nextStatus,
+        firebaseUser.email || firebaseUser.uid
+      );
+
+      await logShipmentEvent(
+        shipment.shipmentId,
+        "SHIPMENT_STATUS_CHANGED",
+        `Shipment status: ${nextStatus}`,
+        `Shipment status changed from ${previousStatus} to ${nextStatus}.`,
+        nextStatus === "Delayed" ? "warning" : "info",
+        {
+          previousStatus,
+          currentStatus: nextStatus,
+          updatedBy: firebaseUser.email || firebaseUser.uid,
+        }
+      );
+
+      setShipmentStatus(nextStatus);
+      setShipmentStatusMessage(`Shipment status saved: ${nextStatus}`);
+    } catch (error) {
+      console.error("Shipment status update failed:", error);
+      setShipmentStatusMessage(`Could not save shipment status: ${error.message}`);
+    } finally {
+      setUpdatingShipmentStatus(false);
     }
   };
 
@@ -1033,6 +1130,52 @@ export default function App() {
           </button>
 
           <p>Status: {firebaseStatus}</p>
+        </section>
+
+        {/* STAGE 4: SHIPMENT LIFECYCLE */}
+
+        <section className="control-panel">
+          <h3>Shipment Lifecycle Management</h3>
+          <p>
+            Update the shipment's operational status. Every successful change
+            is saved in Firebase and added to the shipment event history.
+          </p>
+
+          <div className="distance-grid">
+            <div className="distance-card">
+              <small>CURRENT SHIPMENT</small>
+              <strong>{shipment.shipmentId}</strong>
+            </div>
+            <div className="distance-card">
+              <small>CURRENT STATUS</small>
+              <strong>{statusLoading ? "Loading..." : visibleShipmentStatus}</strong>
+            </div>
+            <div className="distance-card">
+              <small>STATUS TRACKING</small>
+              <strong>{firebaseUser ? "Firebase enabled" : "Login required"}</strong>
+            </div>
+          </div>
+
+          <label className="shipment-status-control">
+            Update shipment status
+            <select
+              value={visibleShipmentStatus}
+              onChange={(event) => handleShipmentStatusChange(event.target.value)}
+              disabled={!firebaseUser || statusLoading || updatingShipmentStatus || visibleShipmentStatus === "Delivered"}
+            >
+              <option value="In Transit">In Transit</option>
+              <option value="Delayed">Delayed</option>
+              <option value="Delivered">Delivered</option>
+            </select>
+          </label>
+
+          {visibleShipmentStatus === "Delivered" && (
+            <p className="shipment-status-note">
+              This shipment is marked delivered. Its status is locked to prevent accidental reopening.
+            </p>
+          )}
+
+          {shipmentStatusMessage && <p role="status">{shipmentStatusMessage}</p>}
         </section>
 
         {/* SHIPMENT UPLOAD */}
