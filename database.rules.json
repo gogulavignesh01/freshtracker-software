@@ -1,0 +1,63 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "shipmentDirectory": {
+      ".read": "auth != null",
+      ".write": "auth != null && (auth.token.role === 'admin' || auth.token.role === 'operator' || auth.token.freshTrackerRole === 'admin' || auth.token.freshTrackerRole === 'operator')"
+    },
+    "shipments": {
+      "$shipmentId": {
+        ".read": "auth != null",
+        "metadata": {
+          ".write": "auth != null && (auth.token.role === 'admin' || auth.token.role === 'operator' || auth.token.freshTrackerRole === 'admin' || auth.token.freshTrackerRole === 'operator')"
+        },
+        "status": {
+          ".write": "auth != null && (auth.token.role === 'admin' || auth.token.role === 'operator' || auth.token.freshTrackerRole === 'admin' || auth.token.freshTrackerRole === 'operator')"
+        },
+        "sensorReadings": {
+          ".write": "auth != null && (auth.token.role === 'admin' || auth.token.role === 'operator' || auth.token.freshTrackerRole === 'admin' || auth.token.freshTrackerRole === 'operator')"
+        },
+        "eventLogs": {
+          ".write": "auth != null && (auth.token.role === 'admin' || auth.token.role === 'operator' || auth.token.freshTrackerRole === 'admin' || auth.token.freshTrackerRole === 'operator')"
+        },
+        "routeConfig": {
+          ".write": "auth != null && (auth.token.role === 'admin' || auth.token.role === 'operator' || auth.token.freshTrackerRole === 'admin' || auth.token.freshTrackerRole === 'operator')"
+        },
+        "routePoints": {
+          ".write": "auth != null && (auth.token.role === 'admin' || auth.token.role === 'operator' || auth.token.freshTrackerRole === 'admin' || auth.token.freshTrackerRole === 'operator')"
+        }
+      }
+    },
+    "devices": {
+      "$deviceId": {
+        ".read": "auth != null",
+        "latest": {
+          ".write": "auth != null && (auth.token.role === 'admin' || auth.token.role === 'operator' || auth.token.freshTrackerRole === 'admin' || auth.token.freshTrackerRole === 'operator')"
+        },
+        "sensorReadings": {
+          ".write": "auth != null && (auth.token.role === 'admin' || auth.token.role === 'operator' || auth.token.freshTrackerRole === 'admin' || auth.token.freshTrackerRole === 'operator')"
+        },
+        "diagnostics": {
+          ".write": "auth != null && (auth.token.role === 'admin' || auth.token.role === 'operator' || auth.token.freshTrackerRole === 'admin' || auth.token.freshTrackerRole === 'operator')"
+        }
+      }
+    },
+    "deviceControl": {
+      "$deviceId": {
+        "monitoring": {
+          ".read": "auth != null",
+          ".write": "auth != null && (auth.token.role === 'admin' || auth.token.role === 'operator' || auth.token.freshTrackerRole === 'admin' || auth.token.freshTrackerRole === 'operator')"
+        }
+      }
+    },
+    "deviceConfig": {
+      "$deviceId": {
+        "gasThresholds": {
+          ".read": "auth != null",
+          ".write": "auth != null && (auth.token.role === 'admin' || auth.token.freshTrackerRole === 'admin')"
+        }
+      }
+    }
+  }
+}
