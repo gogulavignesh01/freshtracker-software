@@ -97,6 +97,7 @@ export default function App() {
   const [firebaseStatus, setFirebaseStatus] = useState("Not tested");
   const [testingFirebase, setTestingFirebase] = useState(false);
   const [firebaseUser, setFirebaseUser] = useState(null);
+  const [canManageOperations, setCanManageOperations] = useState(false);
 
   // Sensor readings
   const [firebaseReadings, setFirebaseReadings] = useState([]);
@@ -166,6 +167,26 @@ export default function App() {
 
     return () => unsubscribe();
   }, []);
+
+  // Resolve write permissions from trusted Firebase custom claims.
+  useEffect(() => {
+    let active = true;
+    if (!firebaseUser) {
+      setCanManageOperations(false);
+      return () => { active = false; };
+    }
+    firebaseUser.getIdTokenResult()
+      .then((token) => {
+        if (!active) return;
+        const role = String(token.claims.role || token.claims.freshTrackerRole || "").toLowerCase();
+        setCanManageOperations(role === "operator" || role === "admin");
+      })
+      .catch((error) => {
+        console.error("Firebase role claim lookup failed:", error);
+        if (active) setCanManageOperations(false);
+      });
+    return () => { active = false; };
+  }, [firebaseUser]);
 
   // ==========================================
   // FIREBASE SHIPMENT HISTORY SUBSCRIPTION
@@ -786,7 +807,7 @@ export default function App() {
   const handleShipmentStatusChange = async (nextStatus) => {
     const allowedStatuses = ["In Transit", "Delayed", "Delivered"];
 
-    if (!allowedStatuses.includes(nextStatus) || !firebaseUser) {
+    if (!allowedStatuses.includes(nextStatus) || !firebaseUser || !canManageOperations) {\n      setShipmentStatusMessage("An operator or admin role is required to change shipment status.");
       return;
     }
 
@@ -1163,7 +1184,7 @@ export default function App() {
             <select
               value={visibleShipmentStatus}
               onChange={(event) => handleShipmentStatusChange(event.target.value)}
-              disabled={!firebaseUser || statusLoading || updatingShipmentStatus || visibleShipmentStatus === "Delivered"}
+              disabled={!canManageOperations || statusLoading || updatingShipmentStatus || visibleShipmentStatus === "Delivered"}
             >
               <option value="In Transit">In Transit</option>
               <option value="Delayed">Delayed</option>
@@ -1193,7 +1214,7 @@ export default function App() {
           <button
             type="button"
             onClick={handleShipmentUpload}
-            disabled={uploadingShipment || !firebaseUser}
+            disabled={uploadingShipment || !canManageOperations}
           >
             {uploadingShipment
               ? "Uploading Shipment..."
