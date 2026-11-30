@@ -97,7 +97,8 @@ export default function App() {
   const [firebaseStatus, setFirebaseStatus] = useState("Not tested");
   const [testingFirebase, setTestingFirebase] = useState(false);
   const [firebaseUser, setFirebaseUser] = useState(null);
-  const [canManageOperations, setCanManageOperations] = useState(false);
+  const [operationPermission, setOperationPermission] = useState({ uid: null, allowed: false });
+  const canManageOperations = Boolean(firebaseUser && operationPermission.uid === firebaseUser.uid && operationPermission.allowed);
 
   // Sensor readings
   const [firebaseReadings, setFirebaseReadings] = useState([]);
@@ -171,19 +172,16 @@ export default function App() {
   // Resolve write permissions from trusted Firebase custom claims.
   useEffect(() => {
     let active = true;
-    if (!firebaseUser) {
-      setCanManageOperations(false);
-      return () => { active = false; };
-    }
+    if (!firebaseUser) return () => { active = false; };
     firebaseUser.getIdTokenResult()
       .then((token) => {
         if (!active) return;
         const role = String(token.claims.role || token.claims.freshTrackerRole || "").toLowerCase();
-        setCanManageOperations(role === "operator" || role === "admin");
+        setOperationPermission({ uid: firebaseUser.uid, allowed: role === "operator" || role === "admin" });
       })
       .catch((error) => {
         console.error("Firebase role claim lookup failed:", error);
-        if (active) setCanManageOperations(false);
+        if (active) setOperationPermission({ uid: firebaseUser.uid, allowed: false });
       });
     return () => { active = false; };
   }, [firebaseUser]);
