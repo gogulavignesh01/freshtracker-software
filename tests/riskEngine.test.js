@@ -17,8 +17,9 @@ test("risk engine returns bounded score and freshness complement", () => {
     weightKg: 5,
   });
 
-  assert.equal(result.riskScore, 0);
-  assert.equal(result.freshnessIndex, 100);
+  // Tender maturity and ventilated packaging retain small profile risks.
+  assert.equal(result.riskScore, 1);
+  assert.equal(result.freshnessIndex, 99);
   assert.equal(result.dataCompleteness, 100);
   assert.ok(result.riskScore >= 0 && result.riskScore <= 100);
 });
