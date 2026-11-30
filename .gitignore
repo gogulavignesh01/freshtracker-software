@@ -26,3 +26,6 @@ dist-ssr
 .env.*
 !.env.example
 desktop.ini
+
+# Local ESP32 credentials (never commit)
+secrets.h

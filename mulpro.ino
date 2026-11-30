@@ -43,24 +43,8 @@
 // WIFI CONFIGURATION
 // ==========================================
 
-const char* WIFI_SSID = "YOUR_WIFI_NAME";
-const char* WIFI_PASSWORD = "YOUR_WIFI_PASSWORD";
-
-// ==========================================
-// FIREBASE CONFIGURATION
-// ==========================================
-
-const char* FIREBASE_API_KEY =
-  "YOUR_FIREBASE_WEB_API_KEY";
-
-const char* FIREBASE_EMAIL =
-  "YOUR_FIREBASE_EMAIL";
-
-const char* FIREBASE_PASSWORD =
-  "YOUR_FIREBASE_PASSWORD";
-
-const char* FIREBASE_DATABASE_URL =
-  "https://freshtracker-acfef-default-rtdb.asia-southeast1.firebasedatabase.app";
+// Keep actual Wi-Fi and Firebase credentials in an untracked local secrets.h.
+#include "secrets.h"
 
 // Permanent physical-device identity. Shipment association is dashboard-side.
 static const char* DEVICE_ID = "FRESHTRACKER-ESP32-01";
